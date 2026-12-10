@@ -1,0 +1,19 @@
+id: no-process-env
+language: rust
+severity: error
+message: a crate reads the process environment
+note: |
+  Variables, executable overrides and paths reach a driver through the `Env` the harness injects; no crate reads
+  `std::env` itself, so a harness decides what a run sees and tests need no global state.
+files:
+  - crates/*/src/**/*.rs
+rule:
+  any:
+    - pattern: std::env::var($$$)
+    - pattern: std::env::var_os($$$)
+    - pattern: std::env::vars()
+    - pattern: std::env::vars_os()
+    - pattern: env::var($$$)
+    - pattern: env::var_os($$$)
+    - pattern: env::vars()
+    - pattern: env::vars_os()

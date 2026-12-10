@@ -1,0 +1,23 @@
+[package]
+name = "am-session-host"
+description = "Durable, multi-client sessions of an agent loop: journal, resume, fork and revert, steering, approvals and questions, behind ports a harness fills"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+am-agent-loop.workspace = true
+am-backend-proto.workspace = true
+am-session-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+am-backend-testkit.workspace = true
+
+[lints]
+workspace = true

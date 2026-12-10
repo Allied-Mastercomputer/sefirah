@@ -1,0 +1,6 @@
+# Read by flake.nix through rust-overlay's `rust-bin.fromRustupToolchainFile` (flake.lock pins what "stable" is);
+# rustup reads it too.
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy", "rust-analyzer", "rust-src"]
+profile = "minimal"

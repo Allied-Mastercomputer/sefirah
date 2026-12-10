@@ -1,0 +1,6 @@
+# ast-grep lint rules (`ast-grep scan`), run by the gate (`checks.astgrep`). One rule per file in lint/ast-grep/,
+# each with its test in lint/ast-grep-tests/.
+ruleDirs:
+  - lint/ast-grep
+testConfigs:
+  - testDir: lint/ast-grep-tests

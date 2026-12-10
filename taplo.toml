@@ -1,0 +1,15 @@
+# TOML format of the repo's own files (the `taplo` check of the gate; `taplo fmt` to fix).
+include = [
+    "Cargo.toml",
+    "crates/*/Cargo.toml",
+    "rustfmt.toml",
+    "deny.toml",
+    "taplo.toml",
+    "clippy.toml",
+    "rust-toolchain.toml",
+]
+
+[formatting]
+# the same width as rustfmt.toml
+column_width = 120
+indent_string = "    "

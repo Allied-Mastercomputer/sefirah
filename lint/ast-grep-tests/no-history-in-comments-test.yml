@@ -1,0 +1,51 @@
+id: no-history-in-comments
+valid:
+  - |
+    // what the author wants, said in the form
+    fn f() {}
+  - |
+    /// Local wall-clock time: `2026-11-20 21:43`.
+    fn f() {}
+  - |
+    /// An event's time: "2026-11-20T21:43:06".
+    fn f() {}
+  - |
+    /// the tier, `T0` to `T4`
+    fn f() {}
+  - |
+    /// why the text it judged is no longer the chapter's; severities S1-S4
+    fn f() {}
+invalid:
+  - |
+    /// The lexicon gate: zero tokens (DESIGN §19).
+    fn f() {}
+  - |
+    //! Engine configuration (see DESIGN.md).
+  - |
+    /// Trend metrics (plan P2): fix rounds.
+    fn f() {}
+  - |
+    //! every switch is on (the behaviour before P5).
+  - |
+    // the author said to keep it
+    fn f() {}
+  - |
+    /// kept since 0.1.12
+    fn f() {}
+  - |
+    /// The Review screen's reading (T4, survey `tui-roadmap.md` §4.5).
+    fn f() {}
+  - |
+    /// stale greying (A1) and dismissals (A14b)
+    fn f() {}
+  - |
+    /// the review due (T-JSON)
+    fn f() {}
+  - |
+    //! The game link (docs/nyxora/lore-p9d.md G2).
+  - |
+    /// Vietnamese strings (decision 2026-11-21).
+    fn f() {}
+  - |
+    /// previously the run slept a fixed time
+    fn f() {}

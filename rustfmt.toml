@@ -1,0 +1,4 @@
+# Code style (`cargo fmt`; the gate runs `cargo fmt --check`). Stable options only.
+edition = "2021"
+max_width = 120
+use_small_heuristics = "Max"

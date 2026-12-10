@@ -1,0 +1,16 @@
+id: doc-comments-on-items
+language: rust
+severity: error
+message: a plain // comment outside a function body
+note: |
+  An item (fn, struct, enum, field, variant, const, module) is described by its rustdoc (/// or //!). A plain //
+  comment belongs inside a function body, for a non-obvious why. Section rules (// ---- name ----) are allowed.
+rule:
+  kind: line_comment
+  regex: "^//([^/!]|$)"
+  not:
+    any:
+      - regex: "^// ----"
+      - inside:
+          kind: block
+          stopBy: end

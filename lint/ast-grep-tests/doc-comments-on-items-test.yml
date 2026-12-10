@@ -1,0 +1,29 @@
+id: doc-comments-on-items
+valid:
+  - |
+    /// What the item is for.
+    fn f() {
+        // a non-obvious why, inside the body
+        let x = 1;
+    }
+  - |
+    // ---- the chapter in flight ----------------------------------------
+    fn f() {}
+  - |
+    struct S {
+        /// the job id → (process, cancel sent)
+        running: u32,
+    }
+invalid:
+  - |
+    // the splash logo's gradient
+    const C: u32 = 1;
+  - |
+    struct S {
+        running: u32, // job id → (process, cancel sent)
+    }
+  - |
+    impl S {
+        // renames
+        fn f() {}
+    }

@@ -1,0 +1,661 @@
+//! A started session: its events so far, its journal, its subscribers and the controls of its turn thread.
+//!
+//! Every event goes through [`Live::tell`], which gives it the next seq and the time, appends it to the journal and
+//! sends it to every subscriber; every message the model sees goes through [`Live::note`]. The two locks are never
+//! held together: `told` guards what clients see, `ctl` the turn thread's controls.
+
+mod bridge;
+pub(crate) mod turns;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use super::maker::{AuthorMessages, Profile};
+use super::map::Ids;
+use super::ports::Clock;
+use super::sessions::SessionError;
+use super::store::{rfc3339, Journal, Lock, Meta, Record, Store};
+use super::views::{Attached, Entry, Feed, Mode, Queued, SessionNotice, SessionView, Snapshot, Waiting};
+use am_agent_loop::Inbox;
+use am_backend_proto::{Cancel, Message};
+use am_session_proto::{
+    CallId, Level, QuestionId, SessionEvent, SessionId, SessionInfo, SessionState, Tokens, TurnOutcome, PROTOCOL,
+};
+
+pub(crate) use bridge::Bridge;
+
+/// How often a waiting approval or question checks the turn's cancel flag.
+pub(crate) const TICK: Duration = Duration::from_millis(50);
+
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// When a prompt sent during a turn reaches the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    /// Joins the turn in flight.
+    Steer,
+    /// Waits for it to end, in the session's queue.
+    Queue,
+}
+
+/// One holder of a session's events.
+#[derive(Debug)]
+enum Sub {
+    /// A protocol client (the TUI): plain events, under its client number.
+    Events { client: u64, tx: Sender<SessionEvent> },
+    /// A follower: entries with seq and time, and queue changes.
+    Feed(Sender<Feed>),
+}
+
+impl Sub {
+    fn entry(&self, entry: &Entry) -> bool {
+        match self {
+            Sub::Events { tx, .. } => tx.send(entry.event.clone()).is_ok(),
+            Sub::Feed(tx) => tx.send(Feed::Entry(entry.clone())).is_ok(),
+        }
+    }
+}
+
+/// What clients see, guarded together.
+#[derive(Debug)]
+struct Told {
+    meta: Meta,
+    state: SessionState,
+    waiting: Option<Waiting>,
+    log: Vec<Entry>,
+    /// None: another process drives the session, or it was stopped.
+    journal: Option<Journal>,
+    lock: Option<Lock>,
+    subs: Vec<Sub>,
+    /// A turn runs or is about to.
+    busy: bool,
+    /// The usage of the turn in flight, as last reported.
+    turn: Option<(Tokens, Option<u64>)>,
+    /// Tokens the last model request sent.
+    context: Option<u64>,
+}
+
+/// The turn thread's controls.
+#[derive(Default)]
+struct Ctl {
+    turns: Option<Sender<String>>,
+    thread: Option<JoinHandle<()>>,
+    inbox: Option<Inbox>,
+    cancel: Cancel,
+    approvals: BTreeMap<CallId, (String, Sender<bool>)>,
+    questions: BTreeMap<QuestionId, Sender<String>>,
+    next_question: u64,
+    /// Jobs a call of this session started that still run.
+    jobs: BTreeSet<String>,
+    /// The session was stopped: a turn that starts now is cancelled at once.
+    stopped: bool,
+}
+
+/// Who hears about a session's state, waiting and unread changes.
+pub(crate) type Notices = Arc<Mutex<Vec<Sender<SessionNotice>>>>;
+
+/// A started session.
+pub(crate) struct Live {
+    pub(crate) id: String,
+    pub(crate) workspace: Option<PathBuf>,
+    store: Store,
+    clock: Arc<dyn Clock>,
+    pub(crate) messages: AuthorMessages,
+    pub(crate) ids: Arc<Mutex<Ids>>,
+    pub(crate) profile: Profile,
+    notices: Notices,
+    told: Mutex<Told>,
+    ctl: Mutex<Ctl>,
+}
+
+impl std::fmt::Debug for Live {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Live").field("id", &self.id).finish_non_exhaustive()
+    }
+}
+
+/// What a session starts from.
+pub(crate) struct Start {
+    pub(crate) meta: Meta,
+    pub(crate) workspace: Option<PathBuf>,
+    pub(crate) store: Store,
+    pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) journal: Option<Journal>,
+    pub(crate) lock: Option<Lock>,
+    pub(crate) profile: Profile,
+    pub(crate) notices: Notices,
+}
+
+impl Live {
+    /// A session over its journal so far; nothing runs yet.
+    pub(crate) fn new(start: Start) -> Live {
+        let messages = AuthorMessages::default();
+        let mut last_call = 0;
+        let mut next_question = 1;
+        for e in &start.entries {
+            match &e.event {
+                SessionEvent::Prompt { text } => messages.push(text),
+                SessionEvent::ToolCall { call, .. } | SessionEvent::Approval { call, .. } => {
+                    last_call = last_call.max(call.0);
+                }
+                SessionEvent::Question { id, .. } => next_question = next_question.max(id.0 + 1),
+                _ => {}
+            }
+        }
+        let ctl = Ctl { next_question, ..Ctl::default() };
+        Live {
+            id: start.meta.id.clone(),
+            workspace: start.workspace,
+            store: start.store,
+            clock: start.clock,
+            messages,
+            ids: Arc::new(Mutex::new(Ids::after(last_call))),
+            profile: start.profile,
+            notices: start.notices,
+            told: Mutex::new(Told {
+                meta: start.meta,
+                state: SessionState::Idle,
+                waiting: None,
+                log: start.entries,
+                journal: start.journal,
+                lock: start.lock,
+                subs: Vec::new(),
+                busy: false,
+                turn: None,
+                context: None,
+            }),
+            ctl: Mutex::new(ctl),
+        }
+    }
+
+    fn now(&self) -> String {
+        rfc3339(self.clock.now_secs())
+    }
+
+    /// The session's folder in the store.
+    pub(crate) fn folder(&self) -> PathBuf {
+        self.store.dir(&self.id)
+    }
+
+    /// The seq the next event gets.
+    pub(crate) fn next_seq(&self) -> u64 {
+        lock(&self.told).log.len() as u64
+    }
+
+    /// Whether this process drives the session.
+    pub(crate) fn writable(&self) -> bool {
+        lock(&self.told).journal.is_some()
+    }
+
+    /// Tell `event` to every client; its seq.
+    pub(crate) fn tell(&self, event: SessionEvent) -> u64 {
+        let mut t = lock(&self.told);
+        self.tell_in(&mut t, event)
+    }
+
+    fn tell_in(&self, t: &mut Told, event: SessionEvent) -> u64 {
+        let seq = t.log.len() as u64;
+        let entry = Entry { seq, at: self.now(), event };
+        if let Some(j) = t.journal.as_mut() {
+            let record = Record::Event { seq, at: entry.at.clone(), event: entry.event.clone() };
+            if let Err(e) = j.append(&record) {
+                tracing::warn!(session = %self.id, "journal write failed: {e}");
+            }
+        }
+        t.subs.retain(|s| s.entry(&entry));
+        let mut changed = false;
+        match &entry.event {
+            SessionEvent::Usage { tokens, cost_micros, .. } => t.turn = Some((*tokens, *cost_micros)),
+            SessionEvent::TurnEnd { .. } => {
+                if let Some((tokens, cost)) = t.turn.take() {
+                    t.meta.usage = t.meta.usage.plus(tokens, cost);
+                }
+                t.meta.last_end = Some(seq);
+                t.meta.updated.clone_from(&entry.at);
+                self.save_in(t);
+                changed = true;
+            }
+            SessionEvent::Prompt { .. } => t.meta.updated.clone_from(&entry.at),
+            SessionEvent::State { state } => {
+                t.state = *state;
+                changed = true;
+            }
+            _ => {}
+        }
+        t.log.push(entry);
+        if changed {
+            self.notify(t);
+        }
+        seq
+    }
+
+    fn notify(&self, t: &Told) {
+        let notice = SessionNotice { id: self.id.clone(), state: t.state, waiting: t.waiting, unread: t.meta.unread() };
+        lock(&self.notices).retain(|n| n.send(notice.clone()).is_ok());
+    }
+
+    fn save_in(&self, t: &Told) {
+        if t.journal.is_some() {
+            if let Err(e) = self.store.save(&t.meta) {
+                tracing::warn!(session = %self.id, "meta write failed: {e}");
+            }
+        }
+    }
+
+    /// Set the state (and what the session waits for), told when it changes.
+    pub(crate) fn set_state(&self, state: SessionState, waiting: Option<Waiting>) {
+        let mut t = lock(&self.told);
+        let waits = t.waiting != waiting;
+        t.waiting = waiting;
+        if t.state != state {
+            self.tell_in(&mut t, SessionEvent::State { state });
+        } else if waits {
+            self.notify(&t);
+        }
+    }
+
+    /// Keep `message` in the journal; `checkpoint` makes everything so far durable (before a tool runs).
+    pub(crate) fn note(&self, message: &Message, checkpoint: bool) {
+        let mut t = lock(&self.told);
+        let after = t.log.len() as u64;
+        if let Some(j) = t.journal.as_mut() {
+            let r = j.append(&Record::Message { after, message: message.clone() });
+            let r = r.and_then(|()| if checkpoint { j.sync() } else { Ok(()) });
+            if let Err(e) = r {
+                tracing::warn!(session = %self.id, "journal write failed: {e}");
+            }
+        }
+    }
+
+    /// Make the journal durable (a turn's end).
+    pub(crate) fn sync(&self) {
+        if let Some(j) = lock(&self.told).journal.as_mut() {
+            if let Err(e) = j.sync() {
+                tracing::warn!(session = %self.id, "journal sync failed: {e}");
+            }
+        }
+    }
+
+    /// The tokens the last model request sent.
+    pub(crate) fn sent(&self, tokens: u64) {
+        lock(&self.told).context = Some(tokens);
+    }
+
+    /// The session as the list shows it.
+    pub(crate) fn view(&self) -> SessionView {
+        let t = lock(&self.told);
+        view_of(&t.meta, t.state, t.waiting, t.log.last().map(|e| e.at.clone()))
+    }
+
+    pub(crate) fn meta(&self) -> Meta {
+        lock(&self.told).meta.clone()
+    }
+
+    /// Change the meta and write it.
+    pub(crate) fn update(&self, f: impl FnOnce(&mut Meta)) -> Result<(), SessionError> {
+        let mut t = lock(&self.told);
+        if t.journal.is_none() {
+            return Err(SessionError::ReadOnly(self.id.clone()));
+        }
+        f(&mut t.meta);
+        self.store.save(&t.meta)?;
+        self.notify(&t);
+        Ok(())
+    }
+
+    /// The mode and the tools allowed without asking.
+    pub(crate) fn policy(&self) -> (Mode, BTreeSet<String>) {
+        let t = lock(&self.told);
+        let mode = t.meta.settings.mode.unwrap_or_default();
+        let mut allowed = t.meta.allowed.clone();
+        if mode == Mode::Auto {
+            allowed.extend(self.profile.auto_allow.iter().cloned());
+        }
+        (mode, allowed)
+    }
+
+    /// The events with a seq of `from` or later.
+    pub(crate) fn entries(&self, from: u64) -> Vec<Entry> {
+        let t = lock(&self.told);
+        t.log.iter().skip(usize::try_from(from).unwrap_or(usize::MAX)).cloned().collect()
+    }
+
+    /// Tokens the last request sent.
+    pub(crate) fn context(&self) -> Option<u64> {
+        lock(&self.told).context
+    }
+
+    /// A protocol client's subscription: the handshake and the events so far first.
+    pub(crate) fn subscribe(&self, client: u64) -> (SessionInfo, Receiver<SessionEvent>) {
+        let mut t = lock(&self.told);
+        let info = view_of(&t.meta, t.state, t.waiting, None).info;
+        let (tx, rx) = mpsc::channel();
+        let _ = tx.send(SessionEvent::Attached { protocol: PROTOCOL, info: info.clone() });
+        for e in &t.log {
+            let _ = tx.send(e.event.clone());
+        }
+        t.subs.push(Sub::Events { client, tx });
+        (info, rx)
+    }
+
+    /// Drop client `client`'s subscriptions; the session runs on.
+    pub(crate) fn unsubscribe(&self, client: u64) {
+        lock(&self.told).subs.retain(|s| !matches!(s, Sub::Events { client: c, .. } if *c == client));
+    }
+
+    /// A follower's subscription: the snapshot from `from` (every event without one), then each entry and queue
+    /// change.
+    pub(crate) fn follow(&self, from: Option<u64>) -> (Snapshot, Receiver<Feed>) {
+        let mut t = lock(&self.told);
+        let skip = usize::try_from(from.unwrap_or(0)).unwrap_or(usize::MAX);
+        let events = t.log.iter().skip(skip).cloned().collect();
+        let view = view_of(&t.meta, t.state, t.waiting, t.log.last().map(|e| e.at.clone()));
+        let (tx, rx) = mpsc::channel();
+        t.subs.push(Sub::Feed(tx));
+        (Snapshot { view, events, queue: t.meta.queue.clone() }, rx)
+    }
+
+    fn queue_changed(&self, t: &mut Told) {
+        let queue = t.meta.queue.clone();
+        t.subs.retain(|s| match s {
+            Sub::Feed(tx) => tx.send(Feed::Queue(queue.clone())).is_ok(),
+            Sub::Events { .. } => true,
+        });
+        self.save_in(t);
+    }
+
+    /// Repair a journal that ends inside a turn (the host stopped during it): the turn is told as failed.
+    pub(crate) fn repair(&self) {
+        let mut t = lock(&self.told);
+        let open = t.log.iter().rev().find_map(|e| match &e.event {
+            SessionEvent::State { state } => Some(matches!(state, SessionState::Running | SessionState::Waiting)),
+            SessionEvent::TurnEnd { .. } => Some(false),
+            _ => None,
+        });
+        if open == Some(true) {
+            self.tell_in(&mut t, SessionEvent::Notice { level: Level::Warn, text: STOPPED.into() });
+            let reason = "the session host stopped".to_string();
+            self.tell_in(&mut t, SessionEvent::TurnEnd { outcome: TurnOutcome::Failed { reason } });
+            self.tell_in(&mut t, SessionEvent::State { state: SessionState::Idle });
+        }
+        t.state = SessionState::Idle;
+    }
+
+    /// A prompt from the author: it starts a turn when none runs, else joins the turn or waits in the queue.
+    pub(crate) fn prompt(&self, text: &str, when: Delivery, attached: Vec<Attached>) -> Result<(), SessionError> {
+        let turns = lock(&self.ctl).turns.clone();
+        let inbox = lock(&self.ctl).inbox.clone();
+        let mut t = lock(&self.told);
+        if t.journal.is_none() {
+            return Err(SessionError::ReadOnly(self.id.clone()));
+        }
+        if t.state == SessionState::Ended {
+            return Err(SessionError::Ended(self.id.clone()));
+        }
+        let full = with_attached(text, &attached);
+        if !t.busy {
+            let Some(turns) = turns else { return Err(SessionError::Ended(self.id.clone())) };
+            t.busy = true;
+            self.tell_in(&mut t, SessionEvent::Prompt { text: text.to_string() });
+            self.messages.push(text);
+            drop(t);
+            if turns.send(full).is_err() {
+                lock(&self.told).busy = false;
+                return Err(SessionError::Ended(self.id.clone()));
+            }
+            return Ok(());
+        }
+        if let (Delivery::Steer, Some(inbox)) = (when, inbox) {
+            self.tell_in(&mut t, SessionEvent::Prompt { text: text.to_string() });
+            self.messages.push(text);
+            inbox.push(full);
+        } else {
+            let id = t.meta.next_queue.max(1);
+            t.meta.next_queue = id + 1;
+            t.meta.queue.push(Queued { id, text: text.to_string(), attached });
+            self.queue_changed(&mut t);
+        }
+        Ok(())
+    }
+
+    /// What the turn thread runs next once a turn ended: prompts that reached the inbox after its last step, else the
+    /// first queued prompt; `None` leaves the session idle.
+    pub(crate) fn after_turn(&self) -> Option<String> {
+        let inbox = lock(&self.ctl).inbox.clone();
+        let left = inbox.map_or_else(Vec::new, |i| i.take());
+        let mut t = lock(&self.told);
+        if !left.is_empty() {
+            return Some(left.join("\n\n"));
+        }
+        if !t.meta.queue.is_empty() && t.state != SessionState::Ended {
+            let next = t.meta.queue.remove(0);
+            self.queue_changed(&mut t);
+            self.tell_in(&mut t, SessionEvent::Prompt { text: next.text.clone() });
+            self.messages.push(&next.text);
+            return Some(with_attached(&next.text, &next.attached));
+        }
+        t.busy = false;
+        if t.state != SessionState::Ended && t.state != SessionState::Idle {
+            self.tell_in(&mut t, SessionEvent::State { state: SessionState::Idle });
+        }
+        None
+    }
+
+    /// Change a queued prompt; false when it already left the queue.
+    pub(crate) fn queue_edit(&self, id: u32, text: &str) -> Result<bool, SessionError> {
+        self.with_queue(|q| match q.iter_mut().find(|p| p.id == id) {
+            Some(p) => {
+                p.text = text.to_string();
+                true
+            }
+            None => false,
+        })
+    }
+
+    /// Take a queued prompt out of the queue.
+    pub(crate) fn queue_remove(&self, id: u32) -> Result<bool, SessionError> {
+        self.with_queue(|q| {
+            let before = q.len();
+            q.retain(|p| p.id != id);
+            q.len() != before
+        })
+    }
+
+    /// Put a queued prompt before another (at the end without one).
+    pub(crate) fn queue_move(&self, id: u32, before: Option<u32>) -> Result<bool, SessionError> {
+        self.with_queue(|q| {
+            let Some(at) = q.iter().position(|p| p.id == id) else { return false };
+            let item = q.remove(at);
+            let to = before.and_then(|b| q.iter().position(|p| p.id == b)).unwrap_or(q.len());
+            q.insert(to, item);
+            true
+        })
+    }
+
+    /// Send a queued prompt now: it joins the turn in flight (or starts one).
+    pub(crate) fn queue_send(&self, id: u32) -> Result<bool, SessionError> {
+        let mut taken = None;
+        self.with_queue(|q| {
+            let at = q.iter().position(|p| p.id == id);
+            taken = at.map(|i| q.remove(i));
+            taken.is_some()
+        })?;
+        match taken {
+            Some(p) => self.prompt(&p.text, Delivery::Steer, p.attached).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
+    fn with_queue(&self, f: impl FnOnce(&mut Vec<Queued>) -> bool) -> Result<bool, SessionError> {
+        let mut t = lock(&self.told);
+        if t.journal.is_none() {
+            return Err(SessionError::ReadOnly(self.id.clone()));
+        }
+        let changed = f(&mut t.meta.queue);
+        if changed {
+            self.queue_changed(&mut t);
+        }
+        Ok(changed)
+    }
+
+    /// Run the last prompt again after a failed or cancelled turn.
+    pub(crate) fn retry(&self) -> Result<(), SessionError> {
+        let last = {
+            let t = lock(&self.told);
+            if t.busy {
+                return Err(SessionError::Busy(self.id.clone()));
+            }
+            let failed = t.log.iter().rev().find_map(|e| match &e.event {
+                SessionEvent::TurnEnd { outcome } => Some(!matches!(outcome, TurnOutcome::Done)),
+                _ => None,
+            });
+            if failed != Some(true) {
+                return Err(SessionError::Invalid("the last turn did not fail or stop; nothing to retry".into()));
+            }
+            t.log.iter().rev().find_map(|e| match &e.event {
+                SessionEvent::Prompt { text } => Some(text.clone()),
+                _ => None,
+            })
+        };
+        let text = last.ok_or_else(|| SessionError::Invalid("the session has no prompt to retry".into()))?;
+        self.prompt(&text, Delivery::Steer, Vec::new())
+    }
+
+    /// Stop the turn in flight.
+    pub(crate) fn cancel(&self) {
+        lock(&self.ctl).cancel.cancel();
+    }
+
+    /// A new turn's cancel flag, already set when the session was stopped.
+    pub(crate) fn new_turn(&self) -> Cancel {
+        let cancel = Cancel::new();
+        let mut c = lock(&self.ctl);
+        if c.stopped {
+            cancel.cancel();
+        }
+        c.cancel = cancel.clone();
+        cancel
+    }
+
+    /// Answer the approval of `call`; `always` allows its tool for the rest of the session. The first answer wins.
+    pub(crate) fn approve(&self, call: CallId, allow: bool, always: bool) -> Result<(), SessionError> {
+        let waiting = lock(&self.ctl).approvals.remove(&call);
+        let Some((tool, answer)) = waiting else { return Ok(()) };
+        if allow && always {
+            self.update(|m| {
+                m.allowed.insert(tool);
+            })?;
+        }
+        let _ = answer.send(allow);
+        Ok(())
+    }
+
+    /// Answer question `id`; the first answer wins.
+    pub(crate) fn answer(&self, id: QuestionId, text: &str) {
+        let waiting = lock(&self.ctl).questions.remove(&id);
+        if let Some(answer) = waiting {
+            self.tell(SessionEvent::Answered { id, text: text.to_string() });
+            let _ = answer.send(text.to_string());
+        }
+    }
+
+    /// Ask the author `text` (with `options`, none for a free answer) and wait for the answer; `None` when the turn
+    /// is cancelled first.
+    pub(crate) fn ask(&self, text: &str, options: Vec<String>, cancel: &Cancel) -> Option<String> {
+        let (tx, rx) = mpsc::channel();
+        let id = {
+            let mut c = lock(&self.ctl);
+            let id = QuestionId(c.next_question);
+            c.next_question += 1;
+            c.questions.insert(id, tx);
+            id
+        };
+        self.tell(SessionEvent::Question { id, text: text.to_string(), options });
+        self.set_state(SessionState::Waiting, Some(Waiting::Question));
+        let answer = loop {
+            match rx.recv_timeout(TICK) {
+                Ok(text) => break Some(text),
+                Err(RecvTimeoutError::Timeout) if cancel.is_cancelled() => break None,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break None,
+            }
+        };
+        lock(&self.ctl).questions.remove(&id);
+        self.set_state(SessionState::Running, None);
+        answer
+    }
+
+    /// Whether the session is running a turn, waiting, or has a job of its own still running.
+    pub(crate) fn busy(&self) -> bool {
+        let busy = lock(&self.told).busy;
+        busy || !lock(&self.ctl).jobs.is_empty()
+    }
+
+    /// A job a call started; it runs until [`Live::job_done`].
+    pub(crate) fn job_started(&self, job: &str) {
+        lock(&self.ctl).jobs.insert(job.to_string());
+    }
+
+    pub(crate) fn job_done(&self, job: &str) {
+        lock(&self.ctl).jobs.remove(job);
+    }
+
+    /// Stop the session: no more turns, the journal and the lock let go (another start takes them again).
+    pub(crate) fn stop(&self) {
+        let thread = {
+            let mut c = lock(&self.ctl);
+            c.stopped = true;
+            c.cancel.cancel();
+            c.turns = None;
+            c.thread.take()
+        };
+        if let Some(thread) = thread {
+            let _ = thread.join();
+        }
+        let mut t = lock(&self.told);
+        t.journal = None;
+        t.lock = None;
+        t.subs.clear();
+        t.state = SessionState::Ended;
+    }
+}
+
+/// The text of a lost turn's notice.
+const STOPPED: &str = "the session host stopped during this turn; its unfinished work is lost";
+
+/// The prompt the model gets: the author's text and the texts sent along.
+pub(crate) fn with_attached(text: &str, attached: &[Attached]) -> String {
+    let mut out = text.to_string();
+    for a in attached {
+        let _ = write!(out, "\n\n<attached label=\"{}\">\n{}\n</attached>", a.label, a.text);
+    }
+    out
+}
+
+/// A session as the list shows it, from its meta and live state; `last` is the time of its last event.
+pub(crate) fn view_of(meta: &Meta, state: SessionState, waiting: Option<Waiting>, last: Option<String>) -> SessionView {
+    let mut info = SessionInfo::new(SessionId(meta.id.clone()), meta.title.clone());
+    info.state = state;
+    if let Some(model) = &meta.settings.model {
+        info = info.with_model(model.clone());
+    }
+    let updated = last.filter(|l| *l > meta.updated).unwrap_or_else(|| meta.updated.clone());
+    SessionView {
+        info,
+        workspace: meta.workspace.clone(),
+        pinned: meta.pinned,
+        updated,
+        waiting,
+        settings: meta.settings.clone(),
+        usage: meta.usage.clone(),
+        unread: meta.unread(),
+    }
+}

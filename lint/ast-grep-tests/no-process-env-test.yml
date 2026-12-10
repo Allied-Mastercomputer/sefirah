@@ -1,0 +1,13 @@
+id: no-process-env
+valid:
+  - |
+    fn exe(env: &Env) -> Option<&str> { env.get("CLAUDE") }
+  - |
+    fn dir() -> PathBuf { std::env::temp_dir() }
+invalid:
+  - |
+    fn exe() -> Option<String> { std::env::var("CLAUDE").ok() }
+  - |
+    fn exe() -> Option<OsString> { env::var_os("DSH") }
+  - |
+    fn all() -> Vec<(String, String)> { std::env::vars().collect() }

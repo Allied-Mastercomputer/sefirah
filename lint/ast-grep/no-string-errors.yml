@@ -1,0 +1,12 @@
+id: no-string-errors
+language: rust
+severity: error
+message: a crate returns `Result<_, String>`
+note: |
+  Library crates return a thiserror type that names the failing input and keeps its source; a String error
+  cannot be matched or chained. Add a variant to the crate's error enum.
+files:
+  - crates/*/src/**/*.rs
+rule:
+  kind: generic_type
+  regex: "^(std::result::)?Result<.*,\\s*String>$"

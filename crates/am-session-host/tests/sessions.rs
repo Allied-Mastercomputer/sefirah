@@ -1,0 +1,535 @@
+//! Sessions over a scripted model and fake tools, as a frontend sees them: durable, resumable,
+//! shared by several clients.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use am_agent_loop::{Gate, LoopConfig, ToolHost, ToolInfo, ToolOutput};
+use am_backend_proto::{Cancel, Message, Section, ToolCall, ToolSpec, Usage};
+use am_backend_testkit::{FakeModel, Scripted};
+use am_session_host::store::{Record, Store};
+use am_session_host::views::{Feed, Mode, Settings};
+use am_session_host::{
+    AgentError, AgentMaker, Delivery, Link, Parts, Ports, Pricing, Profile, SessionError, Sessions, SystemClock,
+    VisibleFiles, WholeFiles,
+};
+use am_session_proto::{
+    Change, Level, SessionClient, SessionEvent, SessionInput, SessionState, ToolOutcome, TurnOutcome,
+};
+use serde_json::json;
+
+/// `status` reads; `write` asks first and writes `text/001.md`; `ask` is the session's question tool.
+struct Tools {
+    root: PathBuf,
+}
+
+impl ToolHost for Tools {
+    fn tools(&self) -> Vec<ToolInfo> {
+        ["status", "write", "ask"]
+            .iter()
+            .map(|n| ToolInfo {
+                spec: ToolSpec { name: (*n).into(), description: String::new(), schema: json!({}) },
+                read_only: *n == "status",
+            })
+            .collect()
+    }
+
+    fn gate(&self, call: &ToolCall) -> Gate {
+        if call.name == "write" {
+            Gate::Ask { summary: "write text/001.md".into() }
+        } else {
+            Gate::Run
+        }
+    }
+
+    #[allow(clippy::unwrap_used, reason = "a fake tool in a test: a failed write is the test's failure")]
+    fn run(&self, call: &ToolCall, _: &Cancel) -> ToolOutput {
+        if call.name == "write" {
+            let text = call.input.get("text").and_then(|v| v.as_str()).unwrap_or("新").to_string();
+            std::fs::create_dir_all(self.root.join("text")).unwrap();
+            std::fs::write(self.root.join("text/001.md"), text).unwrap();
+        }
+        ToolOutput::ok(format!("{} ok", call.name))
+    }
+}
+
+/// One input token costs one micro.
+struct PerToken;
+
+impl Pricing for PerToken {
+    fn micros(&self, _: &str, usage: &Usage) -> Option<u64> {
+        Some(usage.input)
+    }
+}
+
+/// Agents on one shared scripted model (so its requests can be read); `None`: no agent configured.
+struct Maker(Option<FakeModel>);
+
+impl AgentMaker for Maker {
+    #[allow(clippy::expect_used, reason = "every session of these tests has a workspace")]
+    fn make(&self, workspace: Option<&Path>, link: &Link) -> Result<Parts, AgentError> {
+        let model = self.0.clone().ok_or_else(|| AgentError::NotConfigured("no in-app agent: set [agent]".into()))?;
+        let root = workspace.expect("a workspace").to_path_buf();
+        let mut config = LoopConfig::new(link.settings.model.clone().unwrap_or_else(|| "fake".into()));
+        config.max_steps = 10;
+        Ok(Parts {
+            model: Arc::new(model),
+            tools: Arc::new(Tools { root }),
+            prompt: Arc::new(vec![Section::new("agent", "你是作者的写作助手。")]),
+            context: None,
+            config,
+            texts: Arc::new(str::to_string),
+        })
+    }
+
+    fn profile(&self, _: Option<&Path>) -> Profile {
+        Profile { models: vec!["fake".into(), "fake-2".into()], pricing: Arc::new(PerToken), ..Profile::default() }
+    }
+}
+
+#[allow(clippy::unwrap_used, reason = "a test helper: a failed setup is the test's failure")]
+/// A fresh folder: the workspace at `<it>/书`, the sessions at `<it>/.sessions`.
+fn folder() -> PathBuf {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "session-host-tests-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("书")).unwrap();
+    dir
+}
+
+fn host(root: &Path, model: Option<FakeModel>) -> Sessions {
+    let ports = Ports {
+        clock: Arc::new(SystemClock),
+        diff: Arc::new(WholeFiles),
+        watched: Arc::new(VisibleFiles::default()),
+        hooks: Vec::new(),
+    };
+    Sessions::new(root, Store::at(&root.join(".sessions")), Arc::new(Maker(model)), ports)
+}
+
+fn model(script: Vec<Scripted>) -> FakeModel {
+    FakeModel::new(script)
+}
+
+/// A host over a fresh folder with one session over its workspace.
+#[allow(clippy::unwrap_used, reason = "a test helper: a failed setup is the test's failure")]
+fn session(script: Option<Vec<Scripted>>) -> (Sessions, String, PathBuf, Option<FakeModel>) {
+    let root = folder();
+    let m = script.map(model);
+    let s = host(&root, m.clone());
+    let id = s.open(Some(&root.join("书")), "火影同人").unwrap().info.id.0;
+    (s, id, root, m)
+}
+
+/// Events until one matches `done` (included), or panic after a few seconds.
+#[allow(clippy::panic, reason = "a test helper: the panic is the test's report")]
+fn until(events: &Receiver<SessionEvent>, done: impl Fn(&SessionEvent) -> bool) -> Vec<SessionEvent> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut out = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let e = events.recv_timeout(left).unwrap_or_else(|_| panic!("no matching event; got {out:?}"));
+        let stop = done(&e);
+        out.push(e);
+        if stop {
+            return out;
+        }
+    }
+}
+
+/// Follower entries until one matches `done`.
+#[allow(clippy::panic, reason = "a test helper: the panic is the test's report")]
+fn feed_until(feed: &Receiver<Feed>, done: impl Fn(&SessionEvent) -> bool) -> Vec<SessionEvent> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut out = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match feed.recv_timeout(left).unwrap_or_else(|_| panic!("no matching entry; got {out:?}")) {
+            Feed::Entry(e) => {
+                let stop = done(&e.event);
+                out.push(e.event);
+                if stop {
+                    return out;
+                }
+            }
+            Feed::Queue(_) => {}
+        }
+    }
+}
+
+fn turn_end(e: &SessionEvent) -> bool {
+    matches!(e, SessionEvent::TurnEnd { .. })
+}
+
+fn idle(e: &SessionEvent) -> bool {
+    *e == SessionEvent::State { state: SessionState::Idle }
+}
+
+fn approval(e: &SessionEvent) -> bool {
+    matches!(e, SessionEvent::Approval { .. })
+}
+
+#[test]
+fn a_question_calls_a_tool_and_answers() {
+    let (s, id, _, _) =
+        session(Some(vec![Scripted::call_tool("c1", "status", json!({})), Scripted::say("进度正常。")]));
+    let mut c = s.client();
+    let at = c.attach(&am_session_proto::SessionId(id.clone())).unwrap();
+    assert!(matches!(at.events.recv().unwrap(), SessionEvent::Attached { .. }));
+    at.input.send(SessionInput::Prompt { text: "书到哪了？".into() }).unwrap();
+    let got = until(&at.events, turn_end);
+    assert_eq!(got[0], SessionEvent::Prompt { text: "书到哪了？".into() });
+    assert!(got.contains(&SessionEvent::State { state: SessionState::Running }));
+    assert!(got
+        .iter()
+        .any(|e| matches!(e, SessionEvent::ToolDone { outcome: ToolOutcome::Ok, text, .. } if text == "status ok")));
+    assert!(got.contains(&SessionEvent::Text { text: "进度正常。".into() }));
+    assert_eq!(got.last(), Some(&SessionEvent::TurnEnd { outcome: TurnOutcome::Done }));
+    assert_eq!(at.events.recv().unwrap(), SessionEvent::State { state: SessionState::Idle });
+    let view = s.get(&id).unwrap();
+    assert_eq!(view.info.state, SessionState::Idle);
+    assert!(view.unread, "a finished turn is unread");
+    assert_eq!(view.workspace.as_deref(), Some("书"));
+}
+
+#[test]
+fn a_rejected_call_is_denied_and_the_turn_goes_on() {
+    let (s, id, _, _) =
+        session(Some(vec![Scripted::call_tool("w1", "write", json!({})), Scripted::say("好的，不写。")]));
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "写第一章", Delivery::Steer, Vec::new()).unwrap();
+    let asked = feed_until(&feed, approval);
+    let Some(SessionEvent::Approval { call, detail, .. }) = asked.last() else { unreachable!() };
+    assert_eq!(detail, "write text/001.md");
+    assert_eq!(s.get(&id).unwrap().waiting, Some(am_session_host::views::Waiting::Approval));
+    s.approve(&id, *call, false, false).unwrap();
+    let got = feed_until(&feed, turn_end);
+    assert!(got.contains(&SessionEvent::Approved { call: *call, allow: false }));
+    assert!(got.iter().any(|e| matches!(e, SessionEvent::ToolDone { outcome: ToolOutcome::Denied, .. })));
+}
+
+#[test]
+fn a_cancel_stops_the_turn() {
+    let (s, id, _, _) = session(Some(vec![Scripted::Hang]));
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "慢慢想", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, |e| *e == SessionEvent::State { state: SessionState::Running });
+    s.cancel(&id).unwrap();
+    let got = feed_until(&feed, turn_end);
+    assert_eq!(got.last(), Some(&SessionEvent::TurnEnd { outcome: TurnOutcome::Cancelled }));
+    feed_until(&feed, idle);
+    s.retry(&id, "r2").unwrap();
+    let again = feed_until(&feed, |e| matches!(e, SessionEvent::Prompt { .. }));
+    assert_eq!(again.last(), Some(&SessionEvent::Prompt { text: "慢慢想".into() }));
+}
+
+#[test]
+fn a_session_without_an_agent_says_why_and_ends() {
+    let (s, id, _, _) = session(None);
+    let (_, feed) = s.follow(&id, None).unwrap();
+    let got = feed_until(&feed, |e| matches!(e, SessionEvent::State { state: SessionState::Ended }));
+    assert!(got
+        .iter()
+        .any(|e| matches!(e, SessionEvent::Notice { level: Level::Fail, text } if text.contains("[agent]"))));
+    assert!(matches!(s.prompt(&id, "r1", "在吗", Delivery::Steer, Vec::new()), Err(SessionError::Ended(_))));
+}
+
+#[test]
+fn a_late_client_gets_the_events_so_far_and_detach_is_per_client() {
+    let (s, id, _, _) = session(Some(vec![Scripted::say("你好"), Scripted::say("再见")]));
+    let sid = am_session_proto::SessionId(id.clone());
+    let (mut a, mut b) = (s.client(), s.client());
+    let first = a.attach(&sid).unwrap();
+    first.input.send(SessionInput::Prompt { text: "在吗".into() }).unwrap();
+    until(&first.events, idle);
+    let late = b.attach(&sid).unwrap();
+    let got = until(&late.events, turn_end);
+    assert!(matches!(got[0], SessionEvent::Attached { .. }));
+    assert!(got.contains(&SessionEvent::Text { text: "你好".into() }));
+    until(&late.events, idle);
+    a.detach(&sid);
+    late.input.send(SessionInput::Prompt { text: "走了".into() }).unwrap();
+    until(&late.events, turn_end);
+    let rest: Vec<SessionEvent> = first.events.try_iter().collect();
+    assert!(rest.iter().all(|e| !matches!(e, SessionEvent::Text { text } if text == "再见")), "{rest:?}");
+}
+
+#[test]
+fn a_restarted_host_lists_resumes_and_restores_the_history() {
+    let (s, id, root, _) = session(Some(vec![Scripted::say("第一回答")]));
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "第一问", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, idle);
+    drop(feed);
+    drop(s);
+
+    let m = model(vec![Scripted::say("第二回答")]);
+    let again = host(&root, Some(m.clone()));
+    let listed = again.list(None, None).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].info.id.0.as_str(), listed[0].info.state), (id.as_str(), SessionState::Idle));
+    assert_eq!(again.list(Some("第一问"), None).unwrap().len(), 1, "prompts are searched");
+    assert_eq!(again.list(Some("没有"), None).unwrap().len(), 0);
+    let (snap, feed) = again.follow(&id, None).unwrap();
+    assert!(snap.events.iter().any(|e| e.event == SessionEvent::Text { text: "第一回答".into() }));
+    again.prompt(&id, "r2", "第二问", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, turn_end);
+    let sent = &m.requests()[0].messages;
+    let users: Vec<&str> = sent
+        .iter()
+        .filter_map(|m| match m {
+            Message::User { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(users, ["第一问", "第二问"], "the model got the restored history");
+    let history = again.history(&id, 0, 3).unwrap();
+    assert_eq!(history.iter().map(|e| e.seq).collect::<Vec<_>>(), [0, 1, 2]);
+    assert_eq!(again.history(&id, 2, 100).unwrap()[0].seq, 2);
+}
+
+#[test]
+fn a_journal_cut_inside_a_turn_is_repaired() {
+    let root = folder();
+    let s = host(&root, Some(model(Vec::new())));
+    let id = s.open(Some(&root.join("书")), "断了").unwrap().info.id.0;
+    let journal = root.join(".sessions").join(&id).join("journal.jsonl");
+    let mut text = String::new();
+    for (seq, event) in [
+        SessionEvent::Prompt { text: "写".into() },
+        SessionEvent::State { state: SessionState::Running },
+        SessionEvent::Text { text: "写到一半".into() },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let r = Record::Event { seq: seq as u64, at: "2026-12-09T00:00:00Z".into(), event };
+        text.push_str(&serde_json::to_string(&r).unwrap());
+        text.push('\n');
+    }
+    text.push_str("{\"kind\":\"mess");
+    std::fs::write(&journal, text).unwrap();
+    let (snap, _) = s.follow(&id, None).unwrap();
+    let events: Vec<&SessionEvent> = snap.events.iter().map(|e| &e.event).collect();
+    assert!(matches!(events[3], SessionEvent::Notice { level: Level::Warn, .. }));
+    assert!(matches!(events[4], SessionEvent::TurnEnd { outcome: TurnOutcome::Failed { .. } }));
+    assert_eq!(*events[5], SessionEvent::State { state: SessionState::Idle });
+    assert!(!std::fs::read_to_string(&journal).unwrap().contains("\"mess"), "the torn line is cut off");
+}
+
+#[test]
+fn a_repeated_request_runs_once() {
+    let (s, id, _, _) = session(Some(vec![Scripted::say("一"), Scripted::say("二")]));
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "same", "一次", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, idle);
+    s.prompt(&id, "same", "一次", Delivery::Steer, Vec::new()).unwrap();
+    let prompts =
+        s.history(&id, 0, 100).unwrap().iter().filter(|e| matches!(e.event, SessionEvent::Prompt { .. })).count();
+    assert_eq!(prompts, 1);
+}
+
+#[test]
+fn prompts_steer_or_queue_and_the_queue_can_be_edited() {
+    let (s, id, _, m) = session(Some(vec![
+        Scripted::call_tool("w1", "write", json!({"text": "一"})),
+        Scripted::say("写好了"),
+        Scripted::say("第二件"),
+        Scripted::say("第三件"),
+    ]));
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "写", Delivery::Steer, Vec::new()).unwrap();
+    let asked = feed_until(&feed, approval);
+    let Some(SessionEvent::Approval { call, .. }) = asked.last() else { unreachable!() };
+    s.prompt(&id, "r2", "顺便看看", Delivery::Steer, Vec::new()).unwrap();
+    s.prompt(&id, "r3", "然后二", Delivery::Queue, Vec::new()).unwrap();
+    s.prompt(&id, "r4", "然后三", Delivery::Queue, Vec::new()).unwrap();
+    let (snap, _) = s.follow(&id, None).unwrap();
+    let ids: Vec<u32> = snap.queue.iter().map(|q| q.id).collect();
+    assert_eq!(snap.queue.iter().map(|q| q.text.as_str()).collect::<Vec<_>>(), ["然后二", "然后三"]);
+    assert!(s.queue_edit(&id, ids[0], "然后二！").unwrap());
+    assert!(s.queue_move(&id, ids[1], Some(ids[0])).unwrap());
+    assert!(s.queue_remove(&id, ids[0]).unwrap());
+    assert!(!s.queue_remove(&id, 99).unwrap());
+    s.approve(&id, *call, true, false).unwrap();
+    let got = feed_until(&feed, |e| matches!(e, SessionEvent::Text { text } if text == "第二件"));
+    let prompts: Vec<&SessionEvent> = got.iter().filter(|e| matches!(e, SessionEvent::Prompt { .. })).collect();
+    assert_eq!(
+        prompts,
+        [&SessionEvent::Prompt { text: "顺便看看".into() }, &SessionEvent::Prompt { text: "然后三".into() }]
+    );
+    let steered = m.unwrap().requests()[1]
+        .messages
+        .iter()
+        .any(|m| matches!(m, Message::User { text } if text.contains("顺便看看")));
+    assert!(steered, "the steer joined the turn in flight");
+}
+
+#[test]
+fn approve_always_lets_the_tool_run_for_the_rest_of_the_session() {
+    let (s, id, _, _) = session(Some(vec![
+        Scripted::call_tool("w1", "write", json!({})),
+        Scripted::say("一"),
+        Scripted::call_tool("w2", "write", json!({})),
+        Scripted::say("二"),
+    ]));
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "写", Delivery::Steer, Vec::new()).unwrap();
+    let asked = feed_until(&feed, approval);
+    let Some(SessionEvent::Approval { call, .. }) = asked.last() else { unreachable!() };
+    s.approve(&id, *call, true, true).unwrap();
+    feed_until(&feed, idle);
+    s.prompt(&id, "r2", "再写", Delivery::Steer, Vec::new()).unwrap();
+    let got = feed_until(&feed, turn_end);
+    assert!(!got.iter().any(approval), "{got:?}");
+}
+
+#[test]
+fn plan_mode_refuses_writes() {
+    let (s, id, root, _) = session(Some(vec![Scripted::call_tool("w1", "write", json!({})), Scripted::say("只能看")]));
+    s.configure(&id, Settings { mode: Some(Mode::Plan), ..Settings::default() }).unwrap();
+    assert!(matches!(
+        s.configure(&id, Settings { model: Some("other".into()), ..Settings::default() }),
+        Err(SessionError::Invalid(_))
+    ));
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "写", Delivery::Steer, Vec::new()).unwrap();
+    let got = feed_until(&feed, turn_end);
+    assert!(got.iter().any(
+        |e| matches!(e, SessionEvent::ToolDone { outcome: ToolOutcome::Failed, text, .. } if text.contains("mode_plan"))
+    ));
+    assert!(!root.join("书/text/001.md").exists());
+}
+
+#[test]
+fn a_question_waits_for_the_first_answer() {
+    let (s, id, _, _) = session(Some(vec![
+        Scripted::call_tool("q1", "ask", json!({"question": "主角叫什么？", "options": ["阿光", "阿影"]})),
+        Scripted::say("好的"),
+    ]));
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "开始", Delivery::Steer, Vec::new()).unwrap();
+    let asked = feed_until(&feed, |e| matches!(e, SessionEvent::Question { .. }));
+    let Some(SessionEvent::Question { id: q, options, .. }) = asked.last() else { unreachable!() };
+    assert_eq!(options, &["阿光", "阿影"]);
+    s.answer(&id, *q, "阿光").unwrap();
+    s.answer(&id, *q, "阿影").unwrap();
+    let got = feed_until(&feed, turn_end);
+    assert_eq!(got.iter().filter(|e| matches!(e, SessionEvent::Answered { .. })).count(), 1);
+    assert!(got.iter().any(|e| matches!(e, SessionEvent::ToolDone { text, .. } if text == "阿光")));
+}
+
+#[test]
+fn a_write_is_shown_as_a_diff_and_a_revert_puts_it_back() {
+    let (s, id, root, _) =
+        session(Some(vec![Scripted::call_tool("w1", "write", json!({"text": "新的一章"})), Scripted::say("写好了")]));
+    let file = root.join("书/text/001.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "旧的一章").unwrap();
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "改第一章", Delivery::Steer, Vec::new()).unwrap();
+    let asked = feed_until(&feed, approval);
+    let Some(SessionEvent::Approval { call, .. }) = asked.last() else { unreachable!() };
+    assert!(matches!(s.revert(&id, 0), Err(SessionError::Busy(_))));
+    s.approve(&id, *call, true, false).unwrap();
+    let got = feed_until(&feed, idle);
+    let diff = got.iter().find_map(|e| match e {
+        SessionEvent::Diff { path, lines, .. } => Some((path.clone(), lines.clone())),
+        _ => None,
+    });
+    let (path, lines) = diff.expect("a diff");
+    assert_eq!(path, "text/001.md");
+    assert!(lines.iter().any(|r| r.change == Change::Added && r.text == "新的一章"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "新的一章");
+    s.revert(&id, 0).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "旧的一章");
+    let events = s.history(&id, 0, 100).unwrap();
+    assert_eq!(events[0].event, SessionEvent::Prompt { text: "改第一章".into() });
+    assert!(events
+        .iter()
+        .any(|e| matches!(&e.event, SessionEvent::Notice { text, .. } if text.contains("text/001.md"))));
+    assert!(!events.iter().any(|e| matches!(e.event, SessionEvent::Diff { .. })));
+}
+
+#[test]
+fn a_fork_holds_the_events_and_history_up_to_its_point() {
+    let (s, id, root, _) = session(Some(vec![Scripted::say("一"), Scripted::say("二")]));
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "第一", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, idle);
+    let cut = s.history(&id, 0, 100).unwrap().iter().find(|e| turn_end(&e.event)).unwrap().seq;
+    s.prompt(&id, "r2", "第二", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, idle);
+    let fork = s.fork(&id, Some(cut), "分支").unwrap().info.id.0;
+    let forked = s.history(&fork, 0, 100).unwrap();
+    assert_eq!(forked.last().unwrap().seq, cut);
+    assert!(!forked.iter().any(|e| e.event == SessionEvent::Prompt { text: "第二".into() }));
+    assert!(s.history(&id, 0, 100).unwrap().iter().any(|e| e.event == SessionEvent::Prompt { text: "第二".into() }));
+    drop(s);
+    let m = model(vec![Scripted::say("分支回答")]);
+    let again = host(&root, Some(m.clone()));
+    let (_, feed) = again.follow(&fork, None).unwrap();
+    again.prompt(&fork, "r3", "分支问", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, turn_end);
+    let users: Vec<String> = m.requests()[0]
+        .messages
+        .iter()
+        .filter_map(|m| match m {
+            Message::User { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(users, ["第一", "分支问"]);
+}
+
+#[test]
+fn turns_are_priced_counted_and_marked_read() {
+    let (s, id, _, _) = session(Some(vec![Scripted::say("一")]));
+    let notices = s.notices();
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "算钱", Delivery::Steer, Vec::new()).unwrap();
+    let got = feed_until(&feed, idle);
+    let cost = got.iter().rev().find_map(|e| match e {
+        SessionEvent::Usage { cost_micros, tokens, .. } => Some((*cost_micros, tokens.input)),
+        _ => None,
+    });
+    let (cost, input) = cost.expect("a usage report");
+    assert_eq!(cost, Some(input));
+    let usage = s.usage(&id).unwrap();
+    assert_eq!(usage.turns.len(), 1);
+    assert_eq!(usage.totals.cost_micros, Some(input));
+    assert!(usage.context_used.is_some());
+    assert!(s.get(&id).unwrap().unread);
+    s.mark(&id, false).unwrap();
+    assert!(!s.get(&id).unwrap().unread);
+    s.mark(&id, true).unwrap();
+    assert!(s.get(&id).unwrap().unread);
+    let seen: Vec<_> = notices.try_iter().collect();
+    assert!(seen.iter().any(|n| n.state == SessionState::Running));
+    assert_eq!(s.choices(&id).unwrap().models, ["fake", "fake-2"]);
+    assert!(s.commands().iter().any(|c| c.name == "fork"));
+}
+
+#[test]
+fn sessions_list_pinned_first_and_can_be_renamed_and_deleted() {
+    let root = folder();
+    let s = host(&root, Some(model(Vec::new())));
+    let a = s.open(Some(&root.join("书")), "甲").unwrap().info.id.0;
+    let b = s.open(None, "乙").unwrap().info.id.0;
+    s.pin(&b, true).unwrap();
+    s.rename(&a, "甲二").unwrap();
+    let list = s.list(None, None).unwrap();
+    assert_eq!(list[0].info.id.0, b);
+    assert_eq!(s.list(None, Some(&root.join("书"))).unwrap()[0].info.title, "甲二");
+    assert_eq!(s.workspace_session(&root.join("书"), "新").unwrap(), a);
+    s.delete(&a).unwrap();
+    assert!(matches!(s.get(&a), Err(SessionError::NotFound(_))));
+    assert_eq!(s.list(None, None).unwrap().len(), 1);
+}

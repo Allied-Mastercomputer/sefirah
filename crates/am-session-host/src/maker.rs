@@ -1,0 +1,152 @@
+//! The seam a harness builds its agents through: the maker hands back an agent's parts; the session puts them together
+//! with its own approvals, questions, policy and prompt-cache key.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use am_agent_loop::{LoopConfig, PromptSource, ToolHost, TurnContext};
+use am_backend_proto::ModelCall;
+
+use super::digest::hex64;
+use super::ports::{NoPrices, Pricing};
+use super::views::Settings;
+
+/// Why a session has no agent; the text is the maker's and is shown to the author.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AgentError {
+    /// No agent is configured for the workspace.
+    #[error("{0}")]
+    NotConfigured(String),
+    /// The configuration does not load, or the model client cannot be made or used.
+    #[error("the in-app agent cannot start: {0}")]
+    Setup(String),
+}
+
+/// The model-facing texts of an agent by key (refusals, notes); a missing key reads as the key.
+pub type Texts = Arc<dyn Fn(&str) -> String + Send + Sync>;
+
+/// What one session's agent is made of.
+pub struct Parts {
+    pub model: Arc<dyn ModelCall>,
+    pub tools: Arc<dyn ToolHost>,
+    pub prompt: Arc<dyn PromptSource>,
+    pub context: Option<Arc<dyn TurnContext>>,
+    /// The loop's settings; the session sets the cache key and the thinking effort.
+    pub config: LoopConfig,
+    pub texts: Texts,
+}
+
+impl std::fmt::Debug for Parts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Parts").field("config", &self.config).finish_non_exhaustive()
+    }
+}
+
+/// What a session tells the maker.
+#[derive(Debug, Clone)]
+pub struct Link {
+    /// The session's id.
+    pub id: String,
+    /// The author's messages of the session (tools may check quotes against them).
+    pub messages: AuthorMessages,
+    /// The model, effort and mode the session asks for.
+    pub settings: Settings,
+}
+
+/// What a workspace's configuration says about its agents beyond building one.
+#[derive(Clone)]
+pub struct Profile {
+    /// The models a session may pick, the configured one first.
+    pub models: Vec<String>,
+    /// The model's context window in tokens.
+    pub context_window: Option<u64>,
+    /// Tools that run without asking in the `auto` mode.
+    pub auto_allow: BTreeSet<String>,
+    /// The price of a model call.
+    pub pricing: Arc<dyn Pricing>,
+}
+
+impl Default for Profile {
+    fn default() -> Profile {
+        Profile { models: Vec::new(), context_window: None, auto_allow: BTreeSet::new(), pricing: Arc::new(NoPrices) }
+    }
+}
+
+impl std::fmt::Debug for Profile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Profile")
+            .field("models", &self.models)
+            .field("context_window", &self.context_window)
+            .field("auto_allow", &self.auto_allow)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Builds the agent of a session.
+pub trait AgentMaker: Send + Sync {
+    /// The parts of the agent of a session over the workspace at `workspace` (none: no workspace).
+    ///
+    /// # Errors
+    /// No agent is configured, or it cannot be built.
+    fn make(&self, workspace: Option<&Path>, link: &Link) -> Result<Parts, AgentError>;
+
+    /// The models, window, auto-allowed tools and prices for sessions over `workspace`.
+    fn profile(&self, _workspace: Option<&Path>) -> Profile {
+        Profile::default()
+    }
+}
+
+/// No workspace has an agent (a frontend without the in-app agent).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoAgents;
+
+impl AgentMaker for NoAgents {
+    fn make(&self, _: Option<&Path>, _: &Link) -> Result<Parts, AgentError> {
+        Err(AgentError::NotConfigured("no in-app agent is configured".into()))
+    }
+}
+
+/// The author's messages of one session, newest last.
+#[derive(Debug, Clone, Default)]
+pub struct AuthorMessages(Arc<Mutex<Vec<String>>>);
+
+impl AuthorMessages {
+    /// Keep one message of the author's.
+    pub fn push(&self, text: &str) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).push(text.to_string());
+    }
+
+    /// How many messages the author has sent in this session.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).len()
+    }
+
+    /// The author's latest message.
+    #[must_use]
+    pub fn latest(&self) -> Option<String> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned()
+    }
+
+    /// Whether `quote` is inside one of the author's messages, letter case, white space and punctuation aside.
+    #[must_use]
+    pub fn quoted(&self, quote: &str) -> bool {
+        let quote = squash(quote);
+        !quote.is_empty()
+            && self.0.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|m| squash(m).contains(&quote))
+    }
+}
+
+/// The text's letters and digits in lower case (a quote may break lines, capitalise or punctuate differently from
+/// the message).
+fn squash(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// The prompt-cache key of a conversation named `seed` (a session id): a digest, so the provider keeps one cache per
+/// conversation and sees no local name or path.
+#[must_use]
+pub fn cache_key(seed: &str) -> String {
+    format!("agent-{}", hex64(seed.as_bytes()))
+}

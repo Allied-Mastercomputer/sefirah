@@ -1,0 +1,11 @@
+id: no-string-errors
+valid:
+  - |
+    fn f() -> Result<BTreeMap<String, String>> { todo!() }
+  - |
+    fn f() -> Result<Vec<String>, LoadError> { todo!() }
+invalid:
+  - |
+    fn f() -> Result<(), String> { todo!() }
+  - |
+    fn f() -> std::result::Result<Vec<String>, String> { todo!() }
