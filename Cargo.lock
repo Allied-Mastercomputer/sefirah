@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "am-session-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "am-agent-loop",
  "am-backend-proto",
@@ -47,8 +47,8 @@ dependencies = [
 
 [[package]]
 name = "am-session-proto"
-version = "0.2.0"
-source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.2.0#86e46e6c5460671c43f5bc93296fff5cf4848050"
+version = "0.3.0"
+source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.3.0#8b3f914f2b5c1579f7a000084c97df3c93bc6f3e"
 dependencies = [
  "serde",
  "thiserror",
