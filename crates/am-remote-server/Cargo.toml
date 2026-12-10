@@ -1,0 +1,31 @@
+[package]
+name = "am-remote-server"
+description = "The server of a harness API: unary calls over HTTP, streams over one WebSocket, token and cookie auth, a Host and Origin fence and the web app's files, around a host router"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+am-remote.workspace = true
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
+getrandom = "0.3"
+hmac = "0.12"
+serde_json.workspace = true
+sha2 = "0.10"
+thiserror.workspace = true
+tokio = { version = "1.54.1", default-features = false, features = [
+    "rt-multi-thread",
+    "net",
+    "sync",
+    "macros",
+    "fs",
+    "time",
+] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tungstenite = "0.29"

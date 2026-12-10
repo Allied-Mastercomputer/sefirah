@@ -1,0 +1,23 @@
+[package]
+name = "am-session-serve"
+description = "The session/* methods of a harness API served by the session host: handlers for a host router, views mapped to the session contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+am-remote.workspace = true
+am-session-api.workspace = true
+am-session-host = { path = "../am-session-host" }
+am-session-proto.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+am-agent-loop.workspace = true
+am-backend-proto.workspace = true
+am-backend-testkit.workspace = true
+
+[lints]
+workspace = true

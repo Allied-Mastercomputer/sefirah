@@ -1,15 +1,17 @@
 # sefirah
 
-The session host the harnesses share: durable, multi-client sessions of an agent loop
+The host side the harnesses share: the session host, durable, multi-client sessions of an agent loop
 ([`am-agent-loop`](https://github.com/Allied-Mastercomputer/zaratul)) served in the session protocol
 ([`am-session-proto`](https://github.com/Allied-Mastercomputer/bethel)). It names no application; a harness fills its
-ports and builds its agents.
+ports and builds its agents. Around it, the server of a harness API and the session methods served by it.
 
 ## Crates
 
 | Crate | What it is |
 |---|---|
 | `am-session-host` | `Sessions` (the API) and `LocalSessions` (a session-protocol client per frontend) over a sessions folder |
+| `am-session-serve` | The `session/*` methods of a harness API ([`am-session-api`](https://github.com/Allied-Mastercomputer/bethel)) served by `Sessions`: `register` adds every handler to a host router; a harness names its workspaces and reads attached units through the `Workspaces` port |
+| `am-remote-server` | The server of a harness API around a host router (`am-remote`): `POST /api/<namespace>/<method>`, one WebSocket at `/api/mux` for every stream (numbered items, resume after a seq), `/api/openapi.json` and `/api/schemas`, the web app's files; one bound address (no wildcard), a token printed at start traded for a signed 30-day cookie at `/connect` (or sent as a bearer token), a Host and Origin fence; its own runtime, handlers on the blocking pool |
 
 ## What a session does
 

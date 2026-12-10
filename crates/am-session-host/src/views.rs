@@ -62,11 +62,22 @@ pub struct Queued {
     pub attached: Vec<Attached>,
 }
 
-/// A text sent along with a prompt (a unit of the workspace the harness read), with the label the model sees it under.
+/// A text sent along with a prompt (a unit of the workspace the harness read), with the label the model sees it under
+/// and the unit it was read from, so a client listing the queue can point at it again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attached {
     pub label: String,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<UnitSource>,
+}
+
+/// The unit of a workspace an attached text was read from, as the harness names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnitSource {
+    pub kind: String,
+    pub workspace: String,
+    pub key: String,
 }
 
 /// Tokens and cost added up over turns.
