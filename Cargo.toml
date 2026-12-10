@@ -1,4 +1,4 @@
-# harness-host: the session host shared by the harnesses (durable, multi-client agent sessions)
+# sefirah: the session host shared by the harnesses (durable, multi-client agent sessions)
 [workspace]
 resolver = "2"
 members = ["crates/*"]
@@ -7,7 +7,7 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/Allied-Mastercomputer/harness-host"
+repository = "https://github.com/Allied-Mastercomputer/sefirah"
 publish = false
 
 [workspace.dependencies]

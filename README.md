@@ -1,4 +1,4 @@
-# harness-host
+# sefirah
 
 The session host the harnesses share: durable, multi-client sessions of an agent loop
 ([`am-agent-loop`](https://github.com/Allied-Mastercomputer/zaratul)) served in the session protocol

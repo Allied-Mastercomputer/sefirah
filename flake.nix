@@ -1,8 +1,8 @@
 {
-  # harness-host: the session host shared by the harnesses. A standalone Cargo workspace (crates/): `nix develop` gives
+  # sefirah: the session host shared by the harnesses. A standalone Cargo workspace (crates/): `nix develop` gives
   # its toolchain and tools, `nix flake check` is its gate: fmt, clippy (pedantic, -D warnings), doc, tests, ast-grep
   # rules, taplo, cargo-deny and the names check.
-  description = "harness-host: durable, multi-client agent sessions shared by the harnesses";
+  description = "sefirah: durable, multi-client agent sessions shared by the harnesses";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -26,7 +26,7 @@
     in
     {
       checks = forAllSystems (pkgs:
-        import ./nix/checks.nix { inherit pkgs advisory-db; name = "harness-host"; toolchain = toolchainFor pkgs; });
+        import ./nix/checks.nix { inherit pkgs advisory-db; name = "sefirah"; toolchain = toolchainFor pkgs; });
 
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
