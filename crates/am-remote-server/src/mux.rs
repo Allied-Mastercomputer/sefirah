@@ -20,10 +20,23 @@ struct Open {
     uplink: Option<mpsc::Sender<Value>>,
 }
 
+/// The open streams of one connection. However the connection ends, also when the server stops and drops its
+/// task mid-read, its streams are cancelled, so their pumps return and the runtime can shut down.
+#[derive(Default)]
+struct Streams(HashMap<StreamId, Open>);
+
+impl Drop for Streams {
+    fn drop(&mut self) {
+        for open in self.0.values() {
+            open.cancelled.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
 /// Serves one connection until the client closes it; its streams stop with it.
 pub(crate) async fn run(mut socket: WebSocket, router: Arc<Router>) {
     let (out, mut outgoing) = channel::channel::<Down<Value>>(256);
-    let mut streams: HashMap<StreamId, Open> = HashMap::new();
+    let mut streams = Streams::default();
     loop {
         tokio::select! {
             frame = outgoing.recv() => {
@@ -37,7 +50,7 @@ pub(crate) async fn run(mut socket: WebSocket, router: Arc<Router>) {
                 match message {
                     Some(Ok(Message::Text(text))) => {
                         if let Ok(frame) = serde_json::from_str::<Up<Value, Value>>(&text) {
-                            receive(frame, &router, &out, &mut streams).await;
+                            receive(frame, &router, &out, &mut streams.0).await;
                         }
                     }
                     Some(Ok(Message::Close(_)) | Err(_)) | None => break,
@@ -45,9 +58,6 @@ pub(crate) async fn run(mut socket: WebSocket, router: Arc<Router>) {
                 }
             }
         }
-    }
-    for open in streams.values() {
-        open.cancelled.store(true, Ordering::SeqCst);
     }
 }
 

@@ -63,6 +63,22 @@ impl Scripts for Count {
     }
 }
 
+/// `echo/forever`: a snapshot of 0 and then nothing; it never ends on its own, as a feed of live events.
+struct Forever;
+
+impl Stream for Forever {
+    const NAME: &'static str = "echo/forever";
+    type Params = u64;
+    type Item = u64;
+    type Uplink = u64;
+}
+
+impl Scripts for Forever {
+    fn scripts() -> Vec<Script<u64, u64>> {
+        vec![Script::new("zero", 0, [0])]
+    }
+}
+
 fn folder() -> PathBuf {
     static N: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
@@ -78,16 +94,23 @@ fn folder() -> PathBuf {
 }
 
 fn start(dir: &std::path::Path) -> Server {
-    let catalog = Catalog::new().method::<Twice>().method::<Later>().stream::<Count>();
-    let router = Router::new(&catalog).on::<Twice>(|n| Ok(n * 2)).feed::<Count>(|_, uplink| {
-        let (feeder, feed) = Feed::start(0);
-        std::thread::spawn(move || {
-            while let Some(Ok(n)) = uplink.recv() {
-                feeder.send(n * 2);
-            }
+    let catalog = Catalog::new().method::<Twice>().method::<Later>().stream::<Count>().stream::<Forever>();
+    let router = Router::new(&catalog)
+        .on::<Twice>(|n| Ok(n * 2))
+        .feed::<Count>(|_, uplink| {
+            let (feeder, feed) = Feed::start(0);
+            std::thread::spawn(move || {
+                while let Some(Ok(n)) = uplink.recv() {
+                    feeder.send(n * 2);
+                }
+            });
+            Ok(feed)
+        })
+        .feed::<Forever>(|_, _| {
+            let (feeder, feed) = Feed::start(0);
+            std::mem::forget(feeder);
+            Ok(feed)
         });
-        Ok(feed)
-    });
     let config = Config {
         addr: "127.0.0.1:0".parse().unwrap(),
         assets: Some(dir.join("dist")),
@@ -279,4 +302,19 @@ fn the_mux_needs_the_token_too() {
     let server = start(&dir);
     let refused = tungstenite::connect(format!("ws://{}/api/mux", server.addr())).unwrap_err();
     assert!(matches!(refused, tungstenite::Error::Http(r) if r.status() == 401));
+}
+
+#[test]
+fn the_server_stops_with_a_stream_still_open() {
+    let dir = folder();
+    let server = start(&dir);
+    let mut socket = mux(&server);
+    send(&mut socket, &json!({ "type": "open", "stream": 1, "method": "echo/forever", "params": 0 }));
+    assert_eq!(read(&mut socket), json!({ "type": "item", "stream": 1, "seq": 1, "value": 0 }));
+    server.stop();
+    let (done, waited) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(server.wait().is_ok()));
+    let stopped = waited.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(stopped, Ok(true), "the server must stop while a client still holds a stream open");
+    drop(socket);
 }
