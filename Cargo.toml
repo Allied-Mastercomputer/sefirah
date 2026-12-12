@@ -5,16 +5,16 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.4"
+version = "0.2.5"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Allied-Mastercomputer/sefirah"
 publish = false
 
 [workspace.dependencies]
-am-agent-loop = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.6.0" }
-am-backend-proto = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.6.0" }
-am-backend-testkit = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.6.0" }
+am-agent-loop = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.7.0" }
+am-backend-proto = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.7.0" }
+am-backend-testkit = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.7.0" }
 am-remote = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.8.1" }
 am-session-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.8.1" }
 am-session-proto = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.8.1" }
