@@ -4,8 +4,8 @@ version = 4
 
 [[package]]
 name = "am-agent-loop"
-version = "0.5.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.5.0#6a6a0b98f98deaf465f4f67f06fc2fc7b69cfa42"
+version = "0.6.0"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.6.0#a182db9235189756d46f3dd4702fb01ca5a3bcbe"
 dependencies = [
  "am-backend-proto",
  "serde",
@@ -14,8 +14,8 @@ dependencies = [
 
 [[package]]
 name = "am-backend-proto"
-version = "0.5.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.5.0#6a6a0b98f98deaf465f4f67f06fc2fc7b69cfa42"
+version = "0.6.0"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.6.0#a182db9235189756d46f3dd4702fb01ca5a3bcbe"
 dependencies = [
  "serde",
  "serde_json",
@@ -24,8 +24,8 @@ dependencies = [
 
 [[package]]
 name = "am-backend-testkit"
-version = "0.5.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.5.0#6a6a0b98f98deaf465f4f67f06fc2fc7b69cfa42"
+version = "0.6.0"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.6.0#a182db9235189756d46f3dd4702fb01ca5a3bcbe"
 dependencies = [
  "am-backend-proto",
  "serde_json",
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "am-remote-server"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "am-remote",
  "axum",
@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "am-session-host"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "am-agent-loop",
  "am-backend-proto",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "am-session-serve"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "am-agent-loop",
  "am-backend-proto",
