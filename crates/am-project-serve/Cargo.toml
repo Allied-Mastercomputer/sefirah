@@ -1,0 +1,22 @@
+[package]
+name = "am-project-serve"
+description = "The harness/project/* methods of a harness API: the projects of this machine, opened, listed and trusted over the harness's registry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+am-host-util.workspace = true
+am-project-api.workspace = true
+am-remote.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+am-remote-server = { path = "../am-remote-server" }
+am-system-api.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

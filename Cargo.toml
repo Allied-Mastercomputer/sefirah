@@ -5,7 +5,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Allied-Mastercomputer/sefirah"
@@ -18,16 +18,18 @@ am-backend-process = { git = "https://github.com/Allied-Mastercomputer/zaratul",
 am-backend-proto = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.0" }
 am-backend-router = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.0" }
 am-backend-testkit = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.0" }
-am-host-util = { git = "https://github.com/Allied-Mastercomputer/am-util", tag = "v0.3.3" }
-am-model-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.14.0" }
-am-remote = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.14.0" }
+am-host-util = { git = "https://github.com/Allied-Mastercomputer/am-util", tag = "v0.4.0" }
+am-model-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.15.0" }
+am-project-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.15.0" }
+am-remote = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.15.0" }
 am-routing = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.0" }
-am-session-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.14.0" }
-am-session-proto = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.14.0" }
-am-system-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.14.0" }
+am-session-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.15.0" }
+am-session-proto = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.15.0" }
+am-system-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.15.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+toml = "1"
 tracing = "0.1"
 
 # Strict lints: pedantic clippy as warnings, `-D warnings` in the gate (`nix flake check`). A crate opts in with
