@@ -6,7 +6,8 @@ use am_remote_server::{register, Config, Server};
 use std::sync::Arc;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let catalog = am_session_api::register(am_system_api::register(Catalog::new()));
+    let shared = am_session_api::register(am_system_api::register(Catalog::new()));
+    let catalog = am_model_api::register(shared);
     let version = env!("CARGO_PKG_VERSION");
     let config = Config {
         addr: std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1:0".into()).parse()?,

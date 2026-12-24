@@ -30,6 +30,7 @@ tokio = { version = "1.54.1", default-features = false, features = [
 workspace = true
 
 [dev-dependencies]
+am-model-api.workspace = true
 am-session-api.workspace = true
 schemars = "1.2"
 tungstenite = "0.29"

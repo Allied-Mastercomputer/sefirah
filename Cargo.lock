@@ -4,8 +4,8 @@ version = 4
 
 [[package]]
 name = "am-agent-claude-code"
-version = "0.9.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.9.0#e48f1ad8ff67e6dfaa51783a2f6f52532fc06ccc"
+version = "0.10.0"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
 dependencies = [
  "am-agent-loop",
  "am-backend-process",
@@ -18,8 +18,8 @@ dependencies = [
 
 [[package]]
 name = "am-agent-loop"
-version = "0.9.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.9.0#e48f1ad8ff67e6dfaa51783a2f6f52532fc06ccc"
+version = "0.10.0"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
 dependencies = [
  "am-backend-proto",
  "serde",
@@ -28,8 +28,8 @@ dependencies = [
 
 [[package]]
 name = "am-backend-process"
-version = "0.9.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.9.0#e48f1ad8ff67e6dfaa51783a2f6f52532fc06ccc"
+version = "0.10.0"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
 dependencies = [
  "am-backend-proto",
  "rustix",
@@ -38,8 +38,8 @@ dependencies = [
 
 [[package]]
 name = "am-backend-proto"
-version = "0.9.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.9.0#e48f1ad8ff67e6dfaa51783a2f6f52532fc06ccc"
+version = "0.10.0"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
 dependencies = [
  "serde",
  "serde_json",
@@ -48,8 +48,8 @@ dependencies = [
 
 [[package]]
 name = "am-backend-router"
-version = "0.9.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.9.0#e48f1ad8ff67e6dfaa51783a2f6f52532fc06ccc"
+version = "0.10.0"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
 dependencies = [
  "am-backend-proto",
  "serde",
@@ -59,8 +59,8 @@ dependencies = [
 
 [[package]]
 name = "am-backend-session"
-version = "0.9.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.9.0#e48f1ad8ff67e6dfaa51783a2f6f52532fc06ccc"
+version = "0.10.0"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
 dependencies = [
  "am-backend-proto",
  "am-backend-router",
@@ -70,8 +70,8 @@ dependencies = [
 
 [[package]]
 name = "am-backend-testkit"
-version = "0.9.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.9.0#e48f1ad8ff67e6dfaa51783a2f6f52532fc06ccc"
+version = "0.10.0"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
 dependencies = [
  "am-agent-loop",
  "am-backend-proto",
@@ -80,8 +80,8 @@ dependencies = [
 
 [[package]]
 name = "am-driver-claude-code"
-version = "0.9.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.9.0#e48f1ad8ff67e6dfaa51783a2f6f52532fc06ccc"
+version = "0.10.0"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
 dependencies = [
  "am-backend-process",
  "am-backend-proto",
@@ -89,9 +89,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "am-host-util"
+version = "0.3.3"
+source = "git+https://github.com/Allied-Mastercomputer/am-util?tag=v0.3.3#548de1ce29abe6b3e3c5e563c3c5e52d2168daaa"
+dependencies = [
+ "libc",
+ "serde",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
+name = "am-model-api"
+version = "0.14.0"
+source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.14.0#7ecd29c1d9cbafbda45d8a46a85f4f3be505dead"
+dependencies = [
+ "am-remote",
+ "am-session-api",
+ "schemars",
+ "serde",
+ "ts-rs",
+]
+
+[[package]]
+name = "am-model-serve"
+version = "0.5.0"
+dependencies = [
+ "am-backend-proto",
+ "am-backend-router",
+ "am-backend-testkit",
+ "am-host-util",
+ "am-model-api",
+ "am-remote",
+ "am-remote-server",
+ "am-routing",
+ "am-session-api",
+ "am-system-api",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "am-remote"
-version = "0.13.0"
-source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.13.0#133625a6cabf889ed0b85159106d76de9f701a6a"
+version = "0.14.0"
+source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.14.0#7ecd29c1d9cbafbda45d8a46a85f4f3be505dead"
 dependencies = [
  "schemars",
  "serde",
@@ -102,8 +143,9 @@ dependencies = [
 
 [[package]]
 name = "am-remote-server"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
+ "am-model-api",
  "am-remote",
  "am-session-api",
  "am-system-api",
@@ -120,9 +162,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "am-routing"
+version = "0.10.0"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
+dependencies = [
+ "am-backend-proto",
+ "am-backend-router",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "toml_edit",
+]
+
+[[package]]
 name = "am-session-api"
-version = "0.13.0"
-source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.13.0#133625a6cabf889ed0b85159106d76de9f701a6a"
+version = "0.14.0"
+source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.14.0#7ecd29c1d9cbafbda45d8a46a85f4f3be505dead"
 dependencies = [
  "am-remote",
  "am-session-proto",
@@ -133,7 +188,7 @@ dependencies = [
 
 [[package]]
 name = "am-session-host"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "am-agent-claude-code",
  "am-agent-loop",
@@ -150,8 +205,8 @@ dependencies = [
 
 [[package]]
 name = "am-session-proto"
-version = "0.13.0"
-source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.13.0#133625a6cabf889ed0b85159106d76de9f701a6a"
+version = "0.14.0"
+source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.14.0#7ecd29c1d9cbafbda45d8a46a85f4f3be505dead"
 dependencies = [
  "schemars",
  "serde",
@@ -161,7 +216,7 @@ dependencies = [
 
 [[package]]
 name = "am-session-serve"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "am-agent-loop",
  "am-backend-proto",
@@ -175,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "am-session-tools"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "am-agent-claude-code",
  "am-agent-loop",
@@ -191,8 +246,8 @@ dependencies = [
 
 [[package]]
 name = "am-system-api"
-version = "0.13.0"
-source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.13.0#133625a6cabf889ed0b85159106d76de9f701a6a"
+version = "0.14.0"
+source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.14.0#7ecd29c1d9cbafbda45d8a46a85f4f3be505dead"
 dependencies = [
  "am-remote",
  "schemars",
@@ -1174,6 +1229,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_spanned"
+version = "1.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
+dependencies = [
+ "serde_core",
+]
+
+[[package]]
 name = "serde_urlencoded"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1390,6 +1454,60 @@ dependencies = [
  "pin-project-lite",
  "tokio",
 ]
+
+[[package]]
+name = "toml"
+version = "1.2.3+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
+dependencies = [
+ "indexmap",
+ "serde_core",
+ "serde_spanned",
+ "toml_datetime",
+ "toml_parser",
+ "toml_writer",
+ "winnow",
+]
+
+[[package]]
+name = "toml_datetime"
+version = "1.1.3+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
+dependencies = [
+ "serde_core",
+]
+
+[[package]]
+name = "toml_edit"
+version = "0.25.22+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79"
+dependencies = [
+ "indexmap",
+ "serde_core",
+ "serde_spanned",
+ "toml_datetime",
+ "toml_parser",
+ "toml_writer",
+ "winnow",
+]
+
+[[package]]
+name = "toml_parser"
+version = "1.1.7+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
+dependencies = [
+ "winnow",
+]
+
+[[package]]
+name = "toml_writer"
+version = "1.2.0+spec-1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tower"
@@ -1681,6 +1799,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link",
+]
+
+[[package]]
+name = "winnow"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

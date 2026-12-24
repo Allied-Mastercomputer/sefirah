@@ -11,7 +11,7 @@ use am_agent_loop::{Gate, LoopConfig, ToolHost, ToolInfo, ToolOutput};
 use am_backend_proto::{Cancel, Message, Section, ToolCall, ToolSpec, Usage};
 use am_backend_testkit::{FakeModel, Scripted};
 use am_session_host::store::{Record, Store};
-use am_session_host::views::{Feed, Mode, Settings};
+use am_session_host::views::{Effort, Feed, Mode, Settings};
 use am_session_host::{
     AgentError, AgentMaker, Delivery, Link, Parts, Ports, Pricing, Profile, SessionError, Sessions, SystemClock,
     VisibleFiles, Way, WholeFiles,
@@ -75,6 +75,8 @@ impl AgentMaker for Maker {
         let root = workspace.expect("a workspace").to_path_buf();
         let mut config = LoopConfig::new(link.settings.model.clone().unwrap_or_else(|| "fake".into()));
         config.max_steps = 10;
+        // what the route of the chat asks for
+        config.thinking = Some(am_backend_proto::Effort::Low);
         Ok(Parts {
             way: Way::Api(Arc::new(model)),
             tools: Arc::new(Tools { root }),
@@ -232,10 +234,28 @@ fn a_cancel_stops_the_turn() {
 }
 
 #[test]
+fn a_chat_thinks_as_its_route_says_until_the_person_picks() {
+    let (s, id, _, m) = session(Some(vec![Scripted::say("好"), Scripted::say("好")]));
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "在吗", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, idle);
+    s.configure(&id, Settings { effort: Some(Effort::High), ..Settings::default() }).unwrap();
+    s.prompt(&id, "r2", "再想想", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, turn_end);
+    let efforts: Vec<_> = m.unwrap().requests().iter().map(|r| r.thinking).collect();
+    assert_eq!(efforts, [Some(am_backend_proto::Effort::Low), Some(am_backend_proto::Effort::High)]);
+}
+
+#[test]
 fn a_session_without_an_agent_says_why_and_ends() {
     let (s, id, _, _) = session(None);
-    let (_, feed) = s.follow(&id, None).unwrap();
-    let got = feed_until(&feed, |e| matches!(e, SessionEvent::State { state: SessionState::Ended }));
+    let (snap, feed) = s.follow(&id, None).unwrap();
+    let ended = |e: &SessionEvent| matches!(e, SessionEvent::State { state: SessionState::Ended });
+    // the session may have ended before the follower came
+    let mut got: Vec<SessionEvent> = snap.events.into_iter().map(|e| e.event).collect();
+    if !got.iter().any(ended) {
+        got.extend(feed_until(&feed, ended));
+    }
     assert!(got
         .iter()
         .any(|e| matches!(e, SessionEvent::Notice { level: Level::Fail, text } if text.contains("[agent]"))));

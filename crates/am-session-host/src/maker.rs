@@ -33,7 +33,8 @@ pub struct Parts {
     pub tools: Arc<dyn ToolHost>,
     pub prompt: Arc<dyn PromptSource>,
     pub context: Option<Arc<dyn TurnContext>>,
-    /// The loop's settings; the session sets the cache key and the thinking effort.
+    /// The loop's settings, with the thinking effort of the chat's route; the session sets the cache key, and the
+    /// effort once the person picks one.
     pub config: LoopConfig,
     pub texts: Texts,
 }
