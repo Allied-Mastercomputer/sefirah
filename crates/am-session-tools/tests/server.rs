@@ -12,7 +12,7 @@ use am_agent_claude_code::{Endpoint, ToolCalls, ToolServer as _};
 use am_agent_loop::{ToolInfo, ToolOutput};
 use am_backend_proto::ToolSpec;
 use am_session_tools::LocalTools;
-use http::post;
+use http::{messages, post};
 use serde_json::{json, Value};
 
 /// `shelf` answers at once; `label` waits until the test lets it go, or until the turn drops it.
@@ -113,6 +113,23 @@ fn a_call_that_waits_holds_up_no_other() {
     assert!(!waiting.is_finished());
     go.send(()).unwrap();
     assert_eq!(text(waiting.join().unwrap().1), "label done");
+}
+
+#[test]
+fn a_call_that_waits_shows_that_it_is_alive() {
+    let (tools, go) = tools();
+    let server = LocalTools::new();
+    let turn = server.open(tools).unwrap();
+    let params = json!({"name": "label", "arguments": {}, "_meta": {"progressToken": 7}});
+    let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params});
+    let start = Instant::now();
+    let (status, mut messages) = messages(&turn.url, &turn.token, &ask);
+    let sign = messages.next().unwrap();
+    assert!(start.elapsed() < Duration::from_secs(5), "the program gives up an answer that does not begin");
+    assert_eq!((status, sign["method"].as_str()), (200, Some("notifications/progress")));
+    assert_eq!(sign["params"]["progressToken"], 7);
+    go.send(()).unwrap();
+    assert_eq!(text(messages.last()), "label done");
 }
 
 #[test]

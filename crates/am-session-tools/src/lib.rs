@@ -3,7 +3,8 @@
 //!
 //! - one server per process, started with the first turn that needs it, on a port the system picks;
 //! - every turn gets an address and a random token of its own; both are gone when the turn ends;
-//! - an answer is a stream that is kept alive, so a call may wait for as long as a person takes to approve it.
+//! - a call that waits keeps showing progress, so the program does not give it up however long a person takes to
+//!   approve it.
 //!
 //! What a call may do is not decided here: it is handed to the turn, which gates it like any other call.
 

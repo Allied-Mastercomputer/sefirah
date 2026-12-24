@@ -2,12 +2,14 @@
 
 use std::future::{ready, Future};
 use std::sync::Arc;
+use std::time::Duration;
 
 use am_agent_claude_code::ToolCalls;
 use am_agent_loop::{ToolInfo, ToolOutput};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, InitializeResult,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, Tool, ToolAnnotations, ToolsCapability,
+    ListToolsResult, PaginatedRequestParams, ProgressNotificationParam, ServerCapabilities, Tool, ToolAnnotations,
+    ToolsCapability,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
@@ -15,6 +17,12 @@ use serde_json::{Map, Value};
 
 /// Where the program puts the model's own id of a call, in the request's `_meta`.
 const CALL_ID: &str = "claudecode/toolUseId";
+
+/// When a call that is not answered yet first shows that it is alive, and how often after. The program gives a call up
+/// when no byte of an answer has come for a minute, or no sign of progress for five; the answer's stream itself opens
+/// only with its first message.
+const FIRST_SIGN: Duration = Duration::from_secs(1);
+const SIGN: Duration = Duration::from_secs(20);
 
 #[derive(Clone)]
 pub(crate) struct Handler {
@@ -75,7 +83,22 @@ impl ServerHandler for Handler {
         let calls = Arc::clone(&self.calls);
         let input = Value::Object(request.arguments.unwrap_or_default());
         // the call blocks a thread of the pool for as long as it takes, a person's approval included
-        let output = tokio::task::spawn_blocking(move || calls.call(id, &request.name, input)).await;
+        let mut call = tokio::task::spawn_blocking(move || calls.call(id, &request.name, input));
+        let token = context.meta.get_progress_token();
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + FIRST_SIGN, SIGN);
+        let mut signs = 0.0;
+        let output = loop {
+            tokio::select! {
+                output = &mut call => break output,
+                _ = tick.tick() => {
+                    if let Some(token) = &token {
+                        signs += 1.0;
+                        let sign = ProgressNotificationParam::new(token.clone(), signs).with_message("waiting");
+                        let _ = context.peer.notify_progress(sign).await;
+                    }
+                }
+            }
+        };
         Ok(result(output.unwrap_or_else(|e| ToolOutput::failed(format!("the call stopped: {e}")))).into())
     }
 }

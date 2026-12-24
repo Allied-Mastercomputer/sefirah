@@ -9,6 +9,12 @@ use serde_json::Value;
 
 /// The status of a request, and its JSON-RPC answer when it has one.
 pub fn post(url: &str, token: &str, body: &Value) -> (u16, Option<Value>) {
+    let (status, mut messages) = messages(url, token, body);
+    (status, messages.find(|m| m.get("result").is_some() || m.get("error").is_some()))
+}
+
+/// The status of a request, and every message of its answer as it comes.
+pub fn messages(url: &str, token: &str, body: &Value) -> (u16, impl Iterator<Item = Value>) {
     let rest = url.strip_prefix("http://").unwrap();
     let (host, path) = rest.split_once('/').unwrap();
     let mut stream = TcpStream::connect(host).unwrap();
@@ -24,9 +30,8 @@ pub fn post(url: &str, token: &str, body: &Value) -> (u16, Option<Value>) {
     .unwrap();
     let mut lines = BufReader::new(stream).lines();
     let status = lines.next().unwrap().unwrap().split(' ').nth(1).unwrap().parse().unwrap();
-    let answer = lines
+    let messages = lines
         .map_while(Result::ok)
-        .filter_map(|l| l.strip_prefix("data:").and_then(|d| serde_json::from_str::<Value>(d.trim()).ok()))
-        .find(|m| m.get("result").is_some() || m.get("error").is_some());
-    (status, answer)
+        .filter_map(|l| l.strip_prefix("data:").and_then(|d| serde_json::from_str::<Value>(d.trim()).ok()));
+    (status, messages)
 }
