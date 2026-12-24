@@ -2,11 +2,12 @@
 //! with its own approvals, questions, policy and prompt-cache key.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use am_agent_loop::{LoopConfig, PromptSource, ToolHost, TurnContext};
-use am_backend_proto::ModelCall;
+use am_backend_process::{DuplexRunner, SystemRunner};
+use am_backend_proto::{Env, ModelCall};
 
 use super::digest::hex64;
 use super::ports::{NoPrices, Pricing};
@@ -28,13 +29,43 @@ pub type Texts = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
 /// What one session's agent is made of.
 pub struct Parts {
-    pub model: Arc<dyn ModelCall>,
+    pub way: Way,
     pub tools: Arc<dyn ToolHost>,
     pub prompt: Arc<dyn PromptSource>,
     pub context: Option<Arc<dyn TurnContext>>,
     /// The loop's settings; the session sets the cache key and the thinking effort.
     pub config: LoopConfig,
     pub texts: Texts,
+}
+
+/// What runs a session's turns. The tools, prompt, approvals and history are the session's either way.
+#[derive(Clone)]
+pub enum Way {
+    /// The host's own loop, calling a model over an API.
+    Api(Arc<dyn ModelCall>),
+    /// A program with its own loop, on the person's own login.
+    Program(Program),
+}
+
+/// The Claude Code program as a way to run turns.
+#[derive(Clone)]
+pub struct Program {
+    /// The runner's id in the configuration: a session goes on in the program only under the same one.
+    pub runner: String,
+    /// Where the program is.
+    pub exe: PathBuf,
+    /// The variables it may see.
+    pub env: Env,
+    /// What starts it.
+    pub programs: Arc<dyn DuplexRunner>,
+}
+
+impl Program {
+    /// The program at `exe`, started on this machine.
+    #[must_use]
+    pub fn new(runner: impl Into<String>, exe: PathBuf, env: Env) -> Program {
+        Program { runner: runner.into(), exe, env, programs: Arc::new(SystemRunner) }
+    }
 }
 
 impl std::fmt::Debug for Parts {

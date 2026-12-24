@@ -5,11 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use am_agent_loop::{Decision, EndReason, LoopEvent};
-use am_backend_proto::{Event, Message, Usage};
+use am_backend_proto::{CallError, Event, Message, Usage};
 use am_session_proto::{CallId, Level, SessionEvent, Tokens, ToolOutcome, TurnOutcome};
 use serde_json::Value;
 
 use super::ports::Pricing;
+use super::store::rfc3339;
 
 /// The longest tool result shown on a call's card, in chars.
 const RESULT: usize = 2000;
@@ -106,6 +107,7 @@ impl LoopMap {
                 };
                 vec![SessionEvent::ToolDone { call, outcome, text: cut(&text) }]
             }
+            LoopEvent::Notice { text } => vec![SessionEvent::Notice { level: Level::Info, text }],
             LoopEvent::TurnEnded { end, .. } => {
                 let mut out = Vec::new();
                 let outcome = match end.reason {
@@ -120,13 +122,23 @@ impl LoopMap {
                     }
                     EndReason::MaxSteps => TurnOutcome::Failed { reason: format!("stopped after {} steps", end.steps) },
                     EndReason::Cancelled => TurnOutcome::Cancelled,
-                    EndReason::Failed { error } => TurnOutcome::Failed { reason: error.to_string() },
+                    EndReason::Failed { error } => TurnOutcome::Failed { reason: why(&error) },
                 };
                 out.push(SessionEvent::TurnEnd { outcome });
                 out
             }
             _ => Vec::new(),
         }
+    }
+}
+
+/// A failed model call in the person's words; a used-up limit says when it is over.
+fn why(error: &CallError) -> String {
+    match error {
+        CallError::Quota { message, resets_at: Some(at) } => {
+            format!("the usage limit is reached ({message}); it resets at {}", rfc3339(*at))
+        }
+        other => other.to_string(),
     }
 }
 

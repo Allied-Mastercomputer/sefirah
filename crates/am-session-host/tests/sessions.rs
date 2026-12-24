@@ -14,7 +14,7 @@ use am_session_host::store::{Record, Store};
 use am_session_host::views::{Feed, Mode, Settings};
 use am_session_host::{
     AgentError, AgentMaker, Delivery, Link, Parts, Ports, Pricing, Profile, SessionError, Sessions, SystemClock,
-    VisibleFiles, WholeFiles,
+    VisibleFiles, Way, WholeFiles,
 };
 use am_session_proto::{
     Change, Level, SessionClient, SessionEvent, SessionInput, SessionState, ToolOutcome, TurnOutcome,
@@ -76,7 +76,7 @@ impl AgentMaker for Maker {
         let mut config = LoopConfig::new(link.settings.model.clone().unwrap_or_else(|| "fake".into()));
         config.max_steps = 10;
         Ok(Parts {
-            model: Arc::new(model),
+            way: Way::Api(Arc::new(model)),
             tools: Arc::new(Tools { root }),
             prompt: Arc::new(vec![Section::new("agent", "你是作者的写作助手。")]),
             context: None,

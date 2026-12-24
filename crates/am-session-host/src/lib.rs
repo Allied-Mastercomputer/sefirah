@@ -21,7 +21,9 @@ pub mod views;
 
 pub use client::LocalSessions;
 pub use live::Delivery;
-pub use maker::{cache_key, AgentError, AgentMaker, AuthorMessages, Link, NoAgents, Parts, Profile, Texts};
+pub use maker::{
+    cache_key, AgentError, AgentMaker, AuthorMessages, Link, NoAgents, Parts, Profile, Program, Texts, Way,
+};
 pub use policy::ASK;
 pub use ports::{
     CallHook, Clock, Diff, Kept, NoPrices, Ports, Pricing, SessionHandle, SystemClock, VisibleFiles, Watched,

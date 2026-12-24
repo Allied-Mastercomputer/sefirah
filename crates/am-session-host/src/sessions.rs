@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 
 use am_session_proto::{CallId, QuestionId, SessionEvent, SessionState, TurnOutcome};
+use am_session_tools::LocalTools;
 
 use super::digest::hex64;
 use super::files::FilesHook;
@@ -54,6 +55,8 @@ struct Shared {
     store: Store,
     maker: Arc<dyn AgentMaker>,
     ports: Ports,
+    /// Serves the tools to programs that run turns; started by the first such turn.
+    tools: LocalTools,
     live: Mutex<BTreeMap<String, Arc<Live>>>,
     notices: Notices,
     clients: AtomicU64,
@@ -92,6 +95,7 @@ impl Sessions {
                 store,
                 maker,
                 ports,
+                tools: LocalTools::new(),
                 live: Mutex::new(BTreeMap::new()),
                 notices: Arc::default(),
                 clients: AtomicU64::new(1),
@@ -169,7 +173,9 @@ impl Sessions {
         }));
         if writable {
             live.repair();
-            turns::spawn(&live, Arc::clone(&self.shared.maker), self.hooks(), messages);
+            let tools = self.shared.tools.clone();
+            let shop = turns::Workshop { maker: Arc::clone(&self.shared.maker), hooks: self.hooks(), tools };
+            turns::spawn(&live, shop, messages);
         }
         Ok(live)
     }
@@ -565,6 +571,7 @@ impl Sessions {
         });
         meta.read = meta.read.min(meta.last_end);
         meta.queue.clear();
+        meta.native = None;
         meta.updated = self.now();
         self.shared.store.save(&meta)?;
         let live = self.live(id)?;

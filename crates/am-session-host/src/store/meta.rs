@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use am_agent_loop::Native;
 use serde::{Deserialize, Serialize};
 
 use super::StoreError;
@@ -49,6 +50,9 @@ pub struct Meta {
     /// The session and seq this one was forked from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked: Option<(String, u64)>,
+    /// The session a program keeps of this one, to go on from; the journal stays the record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<Native>,
 }
 
 impl Meta {
@@ -71,6 +75,7 @@ impl Meta {
             requests: Vec::new(),
             allowed: BTreeSet::new(),
             forked: None,
+            native: None,
         }
     }
 

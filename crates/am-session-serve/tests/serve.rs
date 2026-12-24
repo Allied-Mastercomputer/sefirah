@@ -11,7 +11,7 @@ use am_session_api::{WorkRef, WorkspaceId};
 use am_session_host::store::Store;
 use am_session_host::views::{Attached, UnitSource};
 use am_session_host::{
-    AgentError, AgentMaker, Link, Parts, Ports, Profile, Sessions, SystemClock, VisibleFiles, WholeFiles,
+    AgentError, AgentMaker, Link, Parts, Ports, Profile, Sessions, SystemClock, VisibleFiles, Way, WholeFiles,
 };
 use am_session_serve::Workspaces;
 use serde_json::{json, Value};
@@ -42,7 +42,7 @@ impl AgentMaker for Maker {
     fn make(&self, _: Option<&Path>, link: &Link) -> Result<Parts, AgentError> {
         let config = LoopConfig::new(link.settings.model.clone().unwrap_or_else(|| "fake".into()));
         Ok(Parts {
-            model: Arc::new(self.0.clone()),
+            way: Way::Api(Arc::new(self.0.clone())),
             tools: Arc::new(NoTools),
             prompt: Arc::new(vec![Section::new("agent", "a helpful assistant")]),
             context: None,

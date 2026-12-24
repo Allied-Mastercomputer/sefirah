@@ -1,0 +1,26 @@
+[package]
+name = "am-session-tools"
+description = "A session's tools served to a program on this machine that runs the session's turns: MCP over local HTTP, one address and token per turn"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+am-agent-claude-code.workspace = true
+am-agent-loop.workspace = true
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+getrandom = "0.3"
+# the official Rust MCP SDK; pinned exactly (its model types follow the protocol revisions closely)
+rmcp = { version = "=3.11.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+serde_json.workspace = true
+tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "net", "sync"] }
+
+[dev-dependencies]
+am-backend-process.workspace = true
+am-backend-proto.workspace = true
+am-backend-testkit.workspace = true
+
+[lints]
+workspace = true
