@@ -16,7 +16,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         version: version.into(),
     };
     let server = Server::start(config, Arc::new(register(Router::new(&catalog), "docs", version)), &catalog)?;
-    println!("{}", server.connect_url());
+    println!("1. sign the browser in: {}", server.connect_url());
+    println!("2. read the documentation: http://{}/api/docs", server.addr());
     server.wait()?;
     Ok(())
 }

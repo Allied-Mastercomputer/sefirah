@@ -208,6 +208,7 @@ fn a_rejected_call_is_denied_and_the_turn_goes_on() {
     let asked = feed_until(&feed, approval);
     let Some(SessionEvent::Approval { call, detail, .. }) = asked.last() else { unreachable!() };
     assert_eq!(detail, "write text/001.md");
+    feed_until(&feed, |e| *e == SessionEvent::State { state: SessionState::Waiting });
     assert_eq!(s.get(&id).unwrap().waiting, Some(am_session_host::views::Waiting::Approval));
     s.approve(&id, *call, false, false).unwrap();
     let got = feed_until(&feed, turn_end);
