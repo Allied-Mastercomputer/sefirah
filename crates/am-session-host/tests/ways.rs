@@ -108,10 +108,10 @@ fn chat(turns: Vec<Vec<Move>>, model: Vec<Scripted>) -> Chat {
     let n = N.fetch_add(1, Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!("session-host-ways-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join("book")).unwrap();
+    std::fs::create_dir_all(root.join("project")).unwrap();
     let (model, programs) = (FakeModel::new(model), Programs::new(turns));
     let host = host(&root, &model, &programs);
-    let id = host.open(Some(&root.join("book")), "a chat").unwrap().info.id.0;
+    let id = host.open(Some(&root.join("project")), "a chat").unwrap().info.id.0;
     Chat { host, id, root, model, programs, requests: AtomicU32::new(0) }
 }
 
@@ -156,7 +156,7 @@ impl Chat {
     }
 
     fn written(&self) -> bool {
-        self.root.join("book/text/001.md").exists()
+        self.root.join("project/text/001.md").exists()
     }
 }
 
