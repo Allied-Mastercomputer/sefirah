@@ -5,7 +5,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.3.1"
+version = "0.4.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Allied-Mastercomputer/sefirah"
@@ -17,9 +17,10 @@ am-agent-loop = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag 
 am-backend-process = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.9.0" }
 am-backend-proto = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.9.0" }
 am-backend-testkit = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.9.0" }
-am-remote = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.12.1" }
-am-session-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.12.1" }
-am-session-proto = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.12.1" }
+am-remote = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.13.0" }
+am-session-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.13.0" }
+am-session-proto = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.13.0" }
+am-system-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.13.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

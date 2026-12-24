@@ -4,8 +4,11 @@
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code: a failure is the test's report")]
 
 use am_remote::host::{Feed, Router};
-use am_remote::{Catalog, Example, Examples, Kind, Method, Script, Scripts, Stream};
+use am_remote::{
+    Catalog, ErrorDoc, Example, Examples, Group, Kind, Method, Owner, Place, Script, Scripts, Stream, PROTOCOL,
+};
 use am_remote_server::{Config, Server, ServerError};
+use schemars::JsonSchema;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -15,12 +18,25 @@ use std::sync::Arc;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::Message;
 
-/// `echo/twice`: a number doubled.
+const PLACE: Place = Place::new("echo", "echo-api");
+const ECHO: Group = Group {
+    title: "Echo",
+    about: "Numbers sent back.",
+    owner: Owner::Harness("Echo"),
+    contract: PLACE,
+    handlers: PLACE,
+    logic: PLACE,
+};
+
+/// Doubles a number.
+#[derive(JsonSchema)]
 struct Twice;
 
 impl Method for Twice {
     const NAME: &'static str = "echo/twice";
     const KIND: Kind = Kind::Query;
+    const GROUP: &'static Group = &ECHO;
+    const ERRORS: &'static [ErrorDoc] = &[];
     type Params = u64;
     type Result = u64;
 }
@@ -31,12 +47,15 @@ impl Examples for Twice {
     }
 }
 
-/// `echo/later`: listed, not served.
+/// Sends a number back. It is listed and not served.
+#[derive(JsonSchema)]
 struct Later;
 
 impl Method for Later {
     const NAME: &'static str = "echo/later";
     const KIND: Kind = Kind::Query;
+    const GROUP: &'static Group = &ECHO;
+    const ERRORS: &'static [ErrorDoc] = &[];
     type Params = u64;
     type Result = u64;
 }
@@ -47,11 +66,14 @@ impl Examples for Later {
     }
 }
 
-/// `echo/count`: a snapshot of 0, then each uplink number doubled; the client ending its feed ends it.
+/// Starts at 0, then sends each uplink number doubled; the client ending its feed ends it.
+#[derive(JsonSchema)]
 struct Count;
 
 impl Stream for Count {
     const NAME: &'static str = "echo/count";
+    const GROUP: &'static Group = &ECHO;
+    const ERRORS: &'static [ErrorDoc] = &[];
     type Params = u64;
     type Item = u64;
     type Uplink = u64;
@@ -63,11 +85,14 @@ impl Scripts for Count {
     }
 }
 
-/// `echo/forever`: a snapshot of 0 and then nothing; it never ends on its own, as a feed of live events.
+/// Sends 0 and then nothing; it never ends on its own, as a feed of live events.
+#[derive(JsonSchema)]
 struct Forever;
 
 impl Stream for Forever {
     const NAME: &'static str = "echo/forever";
+    const GROUP: &'static Group = &ECHO;
+    const ERRORS: &'static [ErrorDoc] = &[];
     type Params = u64;
     type Item = u64;
     type Uplink = u64;
@@ -94,8 +119,10 @@ fn folder() -> PathBuf {
 }
 
 fn start(dir: &std::path::Path) -> Server {
-    let catalog = Catalog::new().method::<Twice>().method::<Later>().stream::<Count>().stream::<Forever>();
-    let router = Router::new(&catalog)
+    let catalog = am_system_api::register(
+        Catalog::new().method::<Twice>().method::<Later>().stream::<Count>().stream::<Forever>(),
+    );
+    let router = am_remote_server::register(Router::new(&catalog), "echo", "1.2.3")
         .on::<Twice>(|n| Ok(n * 2))
         .feed::<Count>(|_, uplink| {
             let (feeder, feed) = Feed::start(0);
@@ -317,4 +344,36 @@ fn the_server_stops_with_a_stream_still_open() {
     let stopped = waited.recv_timeout(std::time::Duration::from_secs(10));
     assert_eq!(stopped, Ok(true), "the server must stop while a client still holds a stream open");
     drop(socket);
+}
+
+#[test]
+fn a_shared_method_answers_under_its_three_part_name() {
+    let dir = folder();
+    let server = start(&dir);
+    let (status, body) =
+        post(server.addr(), "/api/harness/system/hello", &bearer(&server), r#"{"rpc_id":"a","args":{}}"#);
+    assert_eq!(status, 200);
+    let hello = json!({ "protocol": PROTOCOL, "app": "echo", "version": "1.2.3" });
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["result"]["ok"], hello);
+    let (_, body) =
+        post(server.addr(), "/api/harness/system/none/more", &bearer(&server), r#"{"rpc_id":"b","args":{}}"#);
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["result"]["error"]["code"], "method/unknown");
+}
+
+#[test]
+fn the_documentation_page_carries_its_viewer_and_reaches_only_this_server() {
+    let dir = folder();
+    let server = start(&dir);
+    let (addr, auth) = (server.addr(), bearer(&server));
+    assert_eq!(get(addr, "/api/docs", "").0, 401);
+    let (status, headers, page) = get(addr, "/api/docs", &auth);
+    assert_eq!(status, 200);
+    let policy = headers.iter().find(|(n, _)| n == "content-security-policy").map(|(_, v)| v.clone()).unwrap();
+    assert!(policy.contains("default-src 'none'") && policy.contains("connect-src 'self'"), "{policy}");
+    assert!(!policy.contains("http"), "{policy}");
+    assert!(page.contains("/api/openapi.json") && !page.contains("https://"), "{page}");
+    let (status, headers, script) = get(addr, "/api/docs/viewer.js", &auth);
+    assert_eq!(status, 200);
+    assert!(headers.iter().any(|(n, v)| n == "content-type" && v.starts_with("text/javascript")));
+    assert!(script.len() > 1_000_000, "the viewer is in the program");
 }

@@ -1,6 +1,6 @@
 [package]
 name = "am-remote-server"
-description = "The server of a harness API: unary calls over HTTP, streams over one WebSocket, token and cookie auth, a Host and Origin fence and the web app's files, around a host router"
+description = "The server of a harness API: unary calls over HTTP, streams over one WebSocket, token and cookie auth, a Host and Origin fence, the web app's files and a page of the API's documentation, around a host router"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,9 +9,11 @@ publish.workspace = true
 
 [dependencies]
 am-remote.workspace = true
+am-system-api.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 getrandom = "0.3"
 hmac = "0.12"
+scalar_api_reference = "=0.2.41"
 serde_json.workspace = true
 sha2 = "0.10"
 thiserror.workspace = true
@@ -28,4 +30,6 @@ tokio = { version = "1.54.1", default-features = false, features = [
 workspace = true
 
 [dev-dependencies]
+am-session-api.workspace = true
+schemars = "1.2"
 tungstenite = "0.29"

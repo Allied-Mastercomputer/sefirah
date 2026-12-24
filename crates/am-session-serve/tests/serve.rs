@@ -107,7 +107,7 @@ fn router(script: Vec<Scripted>) -> Router {
     let sessions =
         Sessions::new(&root, Store::at(&root.join(".sessions")), Arc::new(Maker(FakeModel::new(script))), ports);
     let catalog = am_session_api::register(Catalog::new());
-    am_session_serve::register(Router::new(&catalog), sessions, Arc::new(Folders(root)))
+    am_session_serve::register(Router::new(&catalog), sessions, Arc::new(Folders(root))).strict()
 }
 
 fn call(router: &Router, method: &str, args: Value) -> Value {
@@ -115,7 +115,7 @@ fn call(router: &Router, method: &str, args: Value) -> Value {
 }
 
 fn open(router: &Router, title: &str) -> String {
-    let row = call(router, "session/open", json!({ "request_id": title, "title": title, "workspace": "ws" }));
+    let row = call(router, "harness/session/open", json!({ "request_id": title, "title": title, "workspace": "ws" }));
     assert_eq!(row["workspace"], "ws");
     row["info"]["id"].as_str().unwrap().to_owned()
 }
@@ -152,25 +152,27 @@ fn sessions_are_opened_listed_paged_and_managed() {
     let r = router(Vec::new());
     let a = open(&r, "first");
     let b = open(&r, "second");
-    let page = call(&r, "session/list", json!({ "limit": 1 }));
+    let page = call(&r, "harness/session/list", json!({ "limit": 1 }));
     assert_eq!(page["items"].as_array().unwrap().len(), 1);
     let next = page["next"].as_str().unwrap().to_owned();
-    let rest = call(&r, "session/list", json!({ "cursor": next }));
+    let rest = call(&r, "harness/session/list", json!({ "cursor": next }));
     assert_eq!(rest["items"].as_array().unwrap().len(), 1);
     assert!(rest.get("next").is_none());
 
-    call(&r, "session/rename", json!({ "request_id": "r1", "session": a, "title": "renamed" }));
-    call(&r, "session/pin", json!({ "request_id": "r2", "session": a, "pinned": true }));
-    let rows = call(&r, "session/list", json!({ "workspace": "ws" }));
+    call(&r, "harness/session/rename", json!({ "request_id": "r1", "session": a, "title": "renamed" }));
+    call(&r, "harness/session/pin", json!({ "request_id": "r2", "session": a, "pinned": true }));
+    let rows = call(&r, "harness/session/list", json!({ "workspace": "ws" }));
     assert_eq!(rows["items"][0]["info"]["title"], "renamed");
     assert_eq!(rows["items"][0]["pinned"], true);
-    let found = call(&r, "session/list", json!({ "query": "second" }));
+    let found = call(&r, "harness/session/list", json!({ "query": "second" }));
     assert_eq!(found["items"][0]["info"]["id"], b.as_str());
 
-    call(&r, "session/delete", json!({ "request_id": "r3", "session": b }));
-    let gone = r.call("session/rename", json!({ "request_id": "r4", "session": b, "title": "x" })).unwrap_err();
+    call(&r, "harness/session/delete", json!({ "request_id": "r3", "session": b }));
+    let gone = r.call("harness/session/rename", json!({ "request_id": "r4", "session": b, "title": "x" })).unwrap_err();
     assert_eq!(gone.code.as_str(), "session/not-found");
-    let bad = r.call("session/open", json!({ "request_id": "r5", "title": "t", "workspace": "nowhere" })).unwrap_err();
+    let bad = r
+        .call("harness/session/open", json!({ "request_id": "r5", "title": "t", "workspace": "nowhere" }))
+        .unwrap_err();
     assert_eq!(bad.code, ErrorCode::REQUEST_INVALID);
 }
 
@@ -180,15 +182,15 @@ fn settings_choices_commands_and_usage() {
     let id = open(&r, "tuned");
     let set = call(
         &r,
-        "session/configure",
+        "harness/session/configure",
         json!({ "request_id": "c1", "session": id, "settings": { "model": "fake", "effort": "high", "mode": "plan" } }),
     );
     assert_eq!(set, json!({ "model": "fake", "effort": "high", "mode": "plan" }));
-    let choices = call(&r, "session/choices", json!({ "session": id }));
+    let choices = call(&r, "harness/session/choices", json!({ "session": id }));
     assert_eq!(choices["models"][0], json!({ "name": "fake", "backend": "backend-of-fake", "summary": null }));
-    let commands = call(&r, "session/commands", json!({ "session": id }));
+    let commands = call(&r, "harness/session/commands", json!({ "session": id }));
     assert!(commands.as_array().unwrap().iter().any(|c| c["name"] == "retry"));
-    let usage = call(&r, "session/usage", json!({ "session": id }));
+    let usage = call(&r, "harness/session/usage", json!({ "session": id }));
     assert_eq!(usage["turns"], json!([]));
 }
 
@@ -196,22 +198,22 @@ fn settings_choices_commands_and_usage() {
 fn a_followed_prompt_shows_its_turn_and_its_history() {
     let r = router(vec![Scripted::say("hello there")]);
     let id = open(&r, "talk");
-    let follow = r.open("session/follow", json!({ "session": id })).unwrap();
+    let follow = r.open("harness/session/follow", json!({ "session": id })).unwrap();
     let first = until(&follow.items, |_| true);
     assert_eq!(first[0]["type"], "snapshot");
     assert_eq!(first[0]["row"]["info"]["id"], id.as_str());
 
     let args = json!({ "request_id": "p1", "session": id, "text": "hi", "when": "steer", "attachments": [] });
-    call(&r, "session/prompt", args.clone());
+    call(&r, "harness/session/prompt", args.clone());
     let turn = until(&follow.items, is_turn_end);
     assert!(turn.iter().any(|i| i["event"] == json!({ "type": "text", "text": "hello there" })));
     assert!(turn.iter().all(|i| i["at"].is_string()));
-    call(&r, "session/prompt", args);
+    call(&r, "harness/session/prompt", args);
 
-    let history = call(&r, "session/history", json!({ "session": id, "limit": 2 }));
+    let history = call(&r, "harness/session/history", json!({ "session": id, "limit": 2 }));
     assert_eq!(history["items"].as_array().unwrap().len(), 2);
     assert_eq!(history["items"][0]["seq"], 0, "a session's events are numbered from 0");
-    let prompts = call(&r, "session/history", json!({ "session": id, "limit": 200 }))["items"]
+    let prompts = call(&r, "harness/session/history", json!({ "session": id, "limit": 200 }))["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -224,11 +226,11 @@ fn a_followed_prompt_shows_its_turn_and_its_history() {
 fn a_queued_prompt_keeps_its_attachment_and_can_be_edited_and_removed() {
     let r = router(vec![Scripted::Hang]);
     let id = open(&r, "busy");
-    let follow = r.open("session/follow", json!({ "session": id })).unwrap();
+    let follow = r.open("harness/session/follow", json!({ "session": id })).unwrap();
     until(&follow.items, |_| true);
     call(
         &r,
-        "session/prompt",
+        "harness/session/prompt",
         json!({ "request_id": "p1", "session": id, "text": "think", "when": "steer", "attachments": [] }),
     );
     until(&follow.items, |i| i["event"] == json!({ "type": "state", "state": "running" }));
@@ -237,7 +239,7 @@ fn a_queued_prompt_keeps_its_attachment_and_can_be_edited_and_removed() {
     let attachments = json!([{ "type": "unit", "unit": unit }]);
     call(
         &r,
-        "session/prompt",
+        "harness/session/prompt",
         json!({ "request_id": "p2", "session": id, "text": "later", "when": "queue", "attachments": attachments }),
     );
     let queue = until(&follow.items, |i| i["type"] == "queue");
@@ -246,15 +248,16 @@ fn a_queued_prompt_keeps_its_attachment_and_can_be_edited_and_removed() {
     assert_eq!(items[0]["attachments"], attachments);
     let qid = items[0]["id"].clone();
 
-    call(&r, "session/queue-edit", json!({ "request_id": "q1", "session": id, "id": qid, "text": "sooner" }));
-    call(&r, "session/queue-remove", json!({ "request_id": "q2", "session": id, "id": qid }));
-    let missing = r.call("session/queue-remove", json!({ "request_id": "q3", "session": id, "id": qid })).unwrap_err();
+    call(&r, "harness/session/queue-edit", json!({ "request_id": "q1", "session": id, "id": qid, "text": "sooner" }));
+    call(&r, "harness/session/queue-remove", json!({ "request_id": "q2", "session": id, "id": qid }));
+    let missing =
+        r.call("harness/session/queue-remove", json!({ "request_id": "q3", "session": id, "id": qid })).unwrap_err();
     assert_eq!(missing.code.as_str(), "queue/not-found");
 
     let unknown = json!([{ "type": "unit", "unit": { "kind": "map", "workspace": "ws", "key": "x", "label": "x" } }]);
     let refused = r
         .call(
-            "session/prompt",
+            "harness/session/prompt",
             json!({ "request_id": "p3", "session": id, "text": "x", "when": "queue", "attachments": unknown }),
         )
         .unwrap_err();
@@ -262,12 +265,12 @@ fn a_queued_prompt_keeps_its_attachment_and_can_be_edited_and_removed() {
     let image = json!([{ "type": "image", "media_type": "image/png", "data": "" }]);
     let refused = r
         .call(
-            "session/prompt",
+            "harness/session/prompt",
             json!({ "request_id": "p4", "session": id, "text": "x", "when": "queue", "attachments": image }),
         )
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::REQUEST_INVALID);
 
-    call(&r, "session/cancel", json!({ "request_id": "c1", "session": id }));
+    call(&r, "harness/session/cancel", json!({ "request_id": "c1", "session": id }));
     until(&follow.items, is_turn_end);
 }

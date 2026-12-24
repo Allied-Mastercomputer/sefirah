@@ -1,7 +1,8 @@
-//! The server of a harness API around a host router ([`am_remote::host::Router`]): `POST /api/<namespace>/<method>`
+//! The server of a harness API around a host router ([`am_remote::host::Router`]): `POST /api/<name>`
 //! with a [`Request`] answers with a [`Reply`]; one WebSocket at `/api/mux`
 //! carries every stream ([`Up`](am_remote::Up) and [`Down`](am_remote::Down) frames); `/api/openapi.json` and
-//! `/api/schemas` publish the catalog; every other path serves the web app's files.
+//! `/api/schemas` publish the catalog, and `/api/docs` is a page to read it in; every other path serves the web app's
+//! files. [`register`] answers the handshake (`harness/system/hello`).
 //!
 //! The server binds one address and refuses a wildcard one. At start it makes a token: `/connect?token=…` trades it
 //! for a signed cookie that lasts 30 days, and a client may send it as `Authorization: Bearer …` instead. Every
@@ -11,11 +12,13 @@
 //! workers. [`Server::start`] runs the server on its own runtime, so a synchronous program embeds it.
 
 mod auth;
+mod docs;
 mod files;
 mod mux;
 
 use am_remote::host::Router;
 use am_remote::{ApiInfo, Catalog, Outcome, Reply, Request};
+use am_system_api::{Hello, HelloReply};
 use auth::{Fence, Keys};
 use axum::body::Bytes;
 use axum::extract::{Path, State, WebSocketUpgrade};
@@ -73,8 +76,16 @@ struct App {
     keys: Keys,
     fence: Fence,
     assets: Option<PathBuf>,
+    title: String,
     openapi: Value,
     schemas: Value,
+}
+
+/// `router` with the handshake answered for harness `app` at `version`.
+#[must_use]
+pub fn register(router: Router, app: &str, version: &str) -> Router {
+    let reply = HelloReply::new(app, version);
+    router.on::<Hello>(move |_| Ok(reply.clone()))
 }
 
 /// A running server.
@@ -101,12 +112,14 @@ impl Server {
         let token = keys.token().to_owned();
         let info = ApiInfo { title: &config.title, version: &config.version, server: "/api" };
         let schemas = catalog.json_schemas();
+        let openapi = catalog.openapi(&info);
         let app = Arc::new(App {
             router,
+            title: config.title,
             keys,
             fence: Fence::new(addr),
             assets: config.assets,
-            openapi: catalog.openapi(&info),
+            openapi,
             schemas: serde_json::json!({ "methods": schemas.methods, "streams": schemas.streams }),
         });
         let (stop, stopped) = oneshot::channel();
@@ -171,7 +184,9 @@ fn routes(app: Arc<App>) -> axum::Router {
         .route("/api/openapi.json", get(openapi))
         .route("/api/schemas", get(schemas))
         .route("/api/mux", get(mux_upgrade))
-        .route("/api/{namespace}/{method}", post(call))
+        .route("/api/docs", get(docs::page))
+        .route(docs::SCRIPT, get(docs::script))
+        .route("/api/{*name}", post(call))
         .fallback(get(files::serve))
         .layer(axum::middleware::from_fn_with_state(Arc::clone(&app), auth::guard))
         .with_state(app)
@@ -186,11 +201,10 @@ async fn schemas(State(app): State<Arc<App>>) -> Response {
 }
 
 /// One unary call: the router answers on the blocking pool.
-async fn call(State(app): State<Arc<App>>, Path((namespace, method)): Path<(String, String)>, body: Bytes) -> Response {
+async fn call(State(app): State<Arc<App>>, Path(name): Path<String>, body: Bytes) -> Response {
     let Ok(request) = serde_json::from_slice::<Request<Value>>(&body) else {
         return (StatusCode::BAD_REQUEST, "the body is not a call: {\"rpc_id\": …, \"args\": …}").into_response();
     };
-    let name = format!("{namespace}/{method}");
     let router = Arc::clone(&app.router);
     let args = request.args;
     let result = match tokio::task::spawn_blocking(move || router.call(&name, args)).await {

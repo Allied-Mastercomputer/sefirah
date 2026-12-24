@@ -1,5 +1,5 @@
-//! The `session/*` methods of a harness API (`am-session-api`), served by the session host (`am-session-host`):
-//! [`register`] adds a handler for every session method and the `session/follow` stream to a host router. What
+//! The `harness/session/*` methods of a harness API (`am-session-api`), served by the session host (`am-session-host`):
+//! [`register`] adds a handler for every session method and the `harness/session/follow` stream to a host router. What
 //! only the harness knows (where a workspace is, how to read a unit a prompt points at, which backend serves a model)
 //! comes through the [`Workspaces`] port.
 
@@ -41,7 +41,7 @@ pub(crate) struct Served {
     pub(crate) workspaces: Arc<dyn Workspaces>,
 }
 
-/// `router` with every `session/*` method and the `session/follow` stream served by `sessions`.
+/// `router` with every `harness/session/*` method and the `harness/session/follow` stream served by `sessions`.
 ///
 /// # Panics
 /// The router's catalog does not list a session method, or a handler already serves one.
