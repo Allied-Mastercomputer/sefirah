@@ -90,22 +90,25 @@ dependencies = [
 
 [[package]]
 name = "am-host-util"
-version = "0.4.0"
-source = "git+https://github.com/Allied-Mastercomputer/am-util?tag=v0.4.0#f824b64716611486712a76a3e32cfff2b37880bf"
+version = "0.5.0"
+source = "git+https://github.com/Allied-Mastercomputer/am-util?tag=v0.5.0#f93e2d8d7ef1629bc14c02d22b85ae6f09c701b3"
 dependencies = [
  "libc",
  "serde",
+ "sha2 0.10.9",
  "thiserror",
  "toml",
+ "toml_edit",
 ]
 
 [[package]]
 name = "am-model-api"
-version = "0.15.0"
-source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.15.0#d437e71ee012014100528aa279badf2aa220897c"
+version = "0.16.0"
+source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.16.0#f3f678bc59a1153e27226e58a805bd30eb421a8e"
 dependencies = [
  "am-remote",
  "am-session-api",
+ "am-settings-api",
  "schemars",
  "serde",
  "ts-rs",
@@ -113,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "am-model-serve"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "am-backend-proto",
  "am-backend-router",
@@ -131,8 +134,8 @@ dependencies = [
 
 [[package]]
 name = "am-project-api"
-version = "0.15.0"
-source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.15.0#d437e71ee012014100528aa279badf2aa220897c"
+version = "0.16.0"
+source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.16.0#f3f678bc59a1153e27226e58a805bd30eb421a8e"
 dependencies = [
  "am-remote",
  "schemars",
@@ -142,7 +145,7 @@ dependencies = [
 
 [[package]]
 name = "am-project-serve"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "am-host-util",
  "am-project-api",
@@ -155,8 +158,8 @@ dependencies = [
 
 [[package]]
 name = "am-remote"
-version = "0.15.0"
-source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.15.0#d437e71ee012014100528aa279badf2aa220897c"
+version = "0.16.0"
+source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.16.0#f3f678bc59a1153e27226e58a805bd30eb421a8e"
 dependencies = [
  "schemars",
  "serde",
@@ -167,11 +170,13 @@ dependencies = [
 
 [[package]]
 name = "am-remote-server"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "am-model-api",
+ "am-project-api",
  "am-remote",
  "am-session-api",
+ "am-settings-api",
  "am-system-api",
  "axum",
  "getrandom 0.3.4",
@@ -200,8 +205,8 @@ dependencies = [
 
 [[package]]
 name = "am-session-api"
-version = "0.15.0"
-source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.15.0#d437e71ee012014100528aa279badf2aa220897c"
+version = "0.16.0"
+source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.16.0#f3f678bc59a1153e27226e58a805bd30eb421a8e"
 dependencies = [
  "am-remote",
  "am-session-proto",
@@ -212,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "am-session-host"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "am-agent-claude-code",
  "am-agent-loop",
@@ -229,8 +234,8 @@ dependencies = [
 
 [[package]]
 name = "am-session-proto"
-version = "0.15.0"
-source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.15.0#d437e71ee012014100528aa279badf2aa220897c"
+version = "0.16.0"
+source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.16.0#f3f678bc59a1153e27226e58a805bd30eb421a8e"
 dependencies = [
  "schemars",
  "serde",
@@ -240,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "am-session-serve"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "am-agent-loop",
  "am-backend-proto",
@@ -254,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "am-session-tools"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "am-agent-claude-code",
  "am-agent-loop",
@@ -269,9 +274,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "am-settings-api"
+version = "0.16.0"
+source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.16.0#f3f678bc59a1153e27226e58a805bd30eb421a8e"
+dependencies = [
+ "am-remote",
+ "am-session-api",
+ "schemars",
+ "serde",
+ "ts-rs",
+]
+
+[[package]]
+name = "am-settings-serve"
+version = "0.7.0"
+dependencies = [
+ "am-backend-proto",
+ "am-backend-router",
+ "am-backend-testkit",
+ "am-host-util",
+ "am-model-api",
+ "am-model-serve",
+ "am-remote",
+ "am-remote-server",
+ "am-routing",
+ "am-session-api",
+ "am-settings-api",
+ "am-system-api",
+ "serde_json",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "am-system-api"
-version = "0.15.0"
-source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.15.0#d437e71ee012014100528aa279badf2aa220897c"
+version = "0.16.0"
+source = "git+https://github.com/Allied-Mastercomputer/bethel?tag=v0.16.0#f3f678bc59a1153e27226e58a805bd30eb421a8e"
 dependencies = [
  "am-remote",
  "schemars",

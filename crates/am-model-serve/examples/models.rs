@@ -5,6 +5,7 @@
 use am_backend_proto::{Alias, Driver as _, DriverInfo, Env};
 use am_backend_router::Registry;
 use am_backend_testkit::FakeDriver;
+use am_host_util::FileEdits;
 use am_model_api::{ModelAlias, RunnerUse};
 use am_model_serve::{Layer, ModelConfig};
 use am_remote::{host::Router, Catalog, WireError};
@@ -72,6 +73,10 @@ impl ModelConfig for Notes {
 
     fn scratch(&self) -> PathBuf {
         self.folder.join("scratch")
+    }
+
+    fn edits(&self) -> FileEdits {
+        FileEdits::new(self.folder.join("locks"))
     }
 }
 

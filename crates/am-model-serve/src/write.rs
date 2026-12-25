@@ -18,7 +18,7 @@ use am_routing::{apply, Change, Problem, Runner};
 use am_session_api::WorkspaceId;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 pub(crate) fn register(router: Router, served: &Arc<Served>) -> Router {
     router
@@ -106,22 +106,46 @@ fn write(
     aim: Aim,
     make: impl FnOnce(&Scope, bool, &Path) -> Result<Change, WireError>,
 ) -> Result<ModelChanged, WireError> {
-    let _one = s.writing.lock().unwrap_or_else(PoisonError::into_inner);
-    let scope = Scope::read(s.config.as_ref(), aim.workspace.as_ref())?;
-    let Some(loaded) = scope.loaded.iter().find(|l| l.layer.id == aim.layer) else {
-        let known: Vec<&str> = scope.loaded.iter().map(|l| l.layer.id.as_str()).collect();
+    let layers = s.config.layers(aim.workspace.as_ref())?;
+    let Some(layer) = layers.iter().find(|l| l.id == aim.layer) else {
+        let known: Vec<&str> = layers.iter().map(|l| l.id.as_str()).collect();
         return Err(invalid(format!("no layer {} here ({})", aim.layer, known.join(", "))));
     };
-    let Source::File { path, writable: true } = &loaded.layer.source else {
-        let why = loaded.layer.note.clone().unwrap_or_else(|| "it is not a file".into());
+    let Source::File { path, writable: true } = &layer.source else {
+        let why = layer.note.clone().unwrap_or_else(|| "it is not a file".into());
         return Err(refused(format!("the {} layer cannot be written: {why}", aim.layer)));
     };
-    let path = path.clone();
+    let written = s.config.edits().edit(path, |_| changed(s, &aim, path, make).map_err(Refusal));
+    let changed = written.map_err(|Refusal(error)| error)?;
+    s.config.changed(aim.workspace.as_ref());
+    Ok(changed)
+}
+
+/// Why nothing was written.
+struct Refusal(WireError);
+
+impl From<std::io::Error> for Refusal {
+    fn from(error: std::io::Error) -> Refusal {
+        Refusal(refused(error.to_string()))
+    }
+}
+
+/// The new text of the file at `path`, which no one else changes meanwhile, and the answer to the client.
+fn changed(
+    s: &Served,
+    aim: &Aim,
+    path: &Path,
+    make: impl FnOnce(&Scope, bool, &Path) -> Result<Change, WireError>,
+) -> Result<(Option<String>, ModelChanged), WireError> {
+    let scope = Scope::read(s.config.as_ref(), aim.workspace.as_ref())?;
+    let Some(loaded) = scope.loaded.iter().find(|l| l.layer.id == aim.layer) else {
+        return Err(invalid(format!("no layer {} here", aim.layer)));
+    };
     if loaded.revision() != aim.revision {
         let message = format!("the {} layer changed since it was read; read it again", aim.layer);
         return Err(ModelErrorCode::SettingsStale.error(message));
     }
-    let change = make(&scope, loaded.layer.trusted, &path)?;
+    let change = make(&scope, loaded.layer.trusted, path)?;
     let text = apply(&loaded.text, &change).map_err(|e| refused(e.to_string()))?;
     let changed = loaded.with_text(text.clone(), &scope.gated)?;
     let revision = changed.revision();
@@ -133,12 +157,8 @@ fn write(
     if !broken.is_empty() {
         return Err(refused(broken.join("; ")));
     }
-    // a link is followed, so that the file it names is replaced and the link stays
-    let target = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-    am_host_util::write_text(&target, &text).map_err(|e| refused(format!("{}: {e}", path.display())))?;
-    s.config.changed(aim.workspace.as_ref());
     let (explain, _) = after.explain(&after.choice);
-    Ok(ModelChanged { layer: aim.layer, revision, warnings: explain.warnings })
+    Ok((Some(text), ModelChanged { layer: aim.layer.clone(), revision, warnings: explain.warnings }))
 }
 
 /// A problem without the lists of what else there is, which change with every edit.

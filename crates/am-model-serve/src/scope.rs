@@ -7,7 +7,6 @@ use am_model_api::{ModelErrorCode, RunnerId, SettingRevision};
 use am_remote::WireError;
 use am_routing::{gated_keys, read_section, resolve, Choice, Explain, Layers, Problem, Section, Step};
 use am_session_api::WorkspaceId;
-use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::io::ErrorKind;
 
 /// A layer with what it holds now.
@@ -45,9 +44,7 @@ pub(crate) struct Scope {
 
 /// The name of a text: the same text has the same one.
 pub(crate) fn revision(text: &str) -> SettingRevision {
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    SettingRevision(format!("{:016x}", hasher.finish()))
+    SettingRevision(am_host_util::revision(text))
 }
 
 pub(crate) fn refused(message: impl Into<String>) -> WireError {

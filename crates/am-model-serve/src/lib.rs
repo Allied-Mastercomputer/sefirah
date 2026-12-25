@@ -11,13 +11,14 @@ mod write;
 
 use am_backend_proto::{DriverError, DriverInfo, Env, InstanceId, ModelCall, Settings};
 use am_backend_router::Registry;
+use am_host_util::FileEdits;
 use am_model_api::ModelAlias;
 use am_remote::host::Router;
 use am_remote::WireError;
 use am_routing::{Choice, Section, Step};
 use am_session_api::WorkspaceId;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// One layer of the settings.
 #[derive(Debug, Clone, PartialEq)]
@@ -125,6 +126,10 @@ pub trait ModelConfig: Send + Sync {
         None
     }
 
+    /// The lock its settings files are changed under: the same one for every group of methods that writes them, and for
+    /// the harness's own writes.
+    fn edits(&self) -> FileEdits;
+
     /// Called after a layer of `workspace` was written, for the harness to reload and tell its clients.
     fn changed(&self, workspace: Option<&WorkspaceId>) {
         let _ = workspace;
@@ -134,8 +139,6 @@ pub trait ModelConfig: Send + Sync {
 /// What every handler reads.
 pub(crate) struct Served {
     pub(crate) config: Arc<dyn ModelConfig>,
-    /// One write at a time: each reads the file it changes.
-    pub(crate) writing: Mutex<()>,
 }
 
 /// `router` with every `harness/model/*` method served over `config`.
@@ -144,7 +147,7 @@ pub(crate) struct Served {
 /// The router's catalog does not list a model settings method, or a handler already serves one.
 #[must_use]
 pub fn register(router: Router, config: Arc<dyn ModelConfig>) -> Router {
-    let served = Arc::new(Served { config, writing: Mutex::new(()) });
+    let served = Arc::new(Served { config });
     write::register(read::register(router, &served), &served)
 }
 
