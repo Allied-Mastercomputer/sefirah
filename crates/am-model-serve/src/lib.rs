@@ -92,7 +92,8 @@ pub trait ModelConfig: Send + Sync {
     /// Every kind of work the harness routes, for people.
     fn aliases(&self) -> Vec<ModelAlias>;
 
-    /// The step table its runs resolve against.
+    /// The step table its runs resolve against. A step the harness runs on a default of its own when nothing routes it is
+    /// marked so (`Step::runs_unrouted`), or it is told as off.
     fn steps(&self) -> Vec<Step>;
 
     /// The drivers its steps run on.

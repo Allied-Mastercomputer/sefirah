@@ -4,8 +4,8 @@ version = 4
 
 [[package]]
 name = "am-agent-claude-code"
-version = "0.10.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
+version = "0.10.1"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.1#1be8f62025a28d4463feb1d2830fe3cd6c78d495"
 dependencies = [
  "am-agent-loop",
  "am-backend-process",
@@ -18,8 +18,8 @@ dependencies = [
 
 [[package]]
 name = "am-agent-loop"
-version = "0.10.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
+version = "0.10.1"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.1#1be8f62025a28d4463feb1d2830fe3cd6c78d495"
 dependencies = [
  "am-backend-proto",
  "serde",
@@ -28,8 +28,8 @@ dependencies = [
 
 [[package]]
 name = "am-backend-process"
-version = "0.10.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
+version = "0.10.1"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.1#1be8f62025a28d4463feb1d2830fe3cd6c78d495"
 dependencies = [
  "am-backend-proto",
  "rustix",
@@ -38,8 +38,8 @@ dependencies = [
 
 [[package]]
 name = "am-backend-proto"
-version = "0.10.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
+version = "0.10.1"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.1#1be8f62025a28d4463feb1d2830fe3cd6c78d495"
 dependencies = [
  "serde",
  "serde_json",
@@ -48,8 +48,8 @@ dependencies = [
 
 [[package]]
 name = "am-backend-router"
-version = "0.10.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
+version = "0.10.1"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.1#1be8f62025a28d4463feb1d2830fe3cd6c78d495"
 dependencies = [
  "am-backend-proto",
  "serde",
@@ -59,8 +59,8 @@ dependencies = [
 
 [[package]]
 name = "am-backend-session"
-version = "0.10.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
+version = "0.10.1"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.1#1be8f62025a28d4463feb1d2830fe3cd6c78d495"
 dependencies = [
  "am-backend-proto",
  "am-backend-router",
@@ -70,8 +70,8 @@ dependencies = [
 
 [[package]]
 name = "am-backend-testkit"
-version = "0.10.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
+version = "0.10.1"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.1#1be8f62025a28d4463feb1d2830fe3cd6c78d495"
 dependencies = [
  "am-agent-loop",
  "am-backend-proto",
@@ -80,8 +80,8 @@ dependencies = [
 
 [[package]]
 name = "am-driver-claude-code"
-version = "0.10.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
+version = "0.10.1"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.1#1be8f62025a28d4463feb1d2830fe3cd6c78d495"
 dependencies = [
  "am-backend-process",
  "am-backend-proto",
@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "am-model-serve"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "am-backend-proto",
  "am-backend-router",
@@ -145,7 +145,7 @@ dependencies = [
 
 [[package]]
 name = "am-project-serve"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "am-host-util",
  "am-project-api",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "am-remote-server"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "am-model-api",
  "am-project-api",
@@ -192,8 +192,8 @@ dependencies = [
 
 [[package]]
 name = "am-routing"
-version = "0.10.0"
-source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.0#d2e24df8b500755dad1b431bde08e0b5d57b8981"
+version = "0.10.1"
+source = "git+https://github.com/Allied-Mastercomputer/zaratul?tag=v0.10.1#1be8f62025a28d4463feb1d2830fe3cd6c78d495"
 dependencies = [
  "am-backend-proto",
  "am-backend-router",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "am-session-host"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "am-agent-claude-code",
  "am-agent-loop",
@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "am-session-serve"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "am-agent-loop",
  "am-backend-proto",
@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "am-session-tools"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "am-agent-claude-code",
  "am-agent-loop",
@@ -287,7 +287,7 @@ dependencies = [
 
 [[package]]
 name = "am-settings-serve"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "am-backend-proto",
  "am-backend-router",
