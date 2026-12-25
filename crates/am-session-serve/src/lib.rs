@@ -14,7 +14,7 @@ use am_session_host::Sessions;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub use map::error;
+pub use map::{error, waiting};
 
 /// What the harness tells the session methods about its workspaces.
 pub trait Workspaces: Send + Sync {

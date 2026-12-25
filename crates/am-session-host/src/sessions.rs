@@ -13,7 +13,7 @@ use am_session_tools::LocalTools;
 
 use super::digest::hex64;
 use super::files::FilesHook;
-use super::live::{lock, turns, view_of, Delivery, Live, Notices, Start};
+use super::live::{announce, lock, notice, turns, view_of, Delivery, Live, Notices, Start};
 use super::maker::AgentMaker;
 use super::ports::{CallHook, Ports};
 use super::store::{self, rfc3339, Journal, Meta, Record, Store, StoreError};
@@ -235,7 +235,14 @@ impl Sessions {
     pub fn open(&self, workspace: Option<&Path>, title: &str) -> Result<SessionView, SessionError> {
         let meta = Meta::new(&self.new_id(), title, workspace.map(|w| self.workspace_name(w)), &self.now());
         self.shared.store.create(&meta)?;
+        self.announce(&meta, false);
         Ok(view_of(&meta, SessionState::Idle, None, None))
+    }
+
+    /// Tells those who hear of changes about a session that is idle, or `gone`.
+    fn announce(&self, meta: &Meta, gone: bool) {
+        let notice = SessionNotice { gone, ..notice(meta, SessionState::Idle, None) };
+        announce(&self.shared.notices, &notice);
     }
 
     /// The latest session over the workspace at `workspace`, or a new one titled `title`.
@@ -330,6 +337,7 @@ impl Sessions {
         live.stop();
         lock(&self.shared.live).remove(id);
         self.shared.store.delete(id)?;
+        self.announce(&live.meta(), true);
         Ok(())
     }
 
@@ -510,6 +518,7 @@ impl Sessions {
         meta.read = meta.last_end;
         self.shared.store.create(&meta)?;
         store::rewrite(&self.shared.store.journal_path(&meta.id), &records)?;
+        self.announce(&meta, false);
         Ok(view_of(&meta, SessionState::Idle, None, None))
     }
 
@@ -574,6 +583,7 @@ impl Sessions {
         meta.native = None;
         meta.updated = self.now();
         self.shared.store.save(&meta)?;
+        self.announce(&meta, false);
         let live = self.live(id)?;
         if !restored.is_empty() {
             let text = format!("reverted the files the session changed after it: {}", restored.join(", "));

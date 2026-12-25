@@ -542,15 +542,20 @@ fn turns_are_priced_counted_and_marked_read() {
 fn sessions_list_pinned_first_and_can_be_renamed_and_deleted() {
     let root = folder();
     let s = host(&root, Some(model(Vec::new())));
+    let notices = s.notices();
     let a = s.open(Some(&root.join("书")), "甲").unwrap().info.id.0;
     let b = s.open(None, "乙").unwrap().info.id.0;
     s.pin(&b, true).unwrap();
     s.rename(&a, "甲二").unwrap();
     let list = s.list(None, None).unwrap();
     assert_eq!(list[0].info.id.0, b);
+    let told: Vec<_> = notices.try_iter().map(|n| (n.id, n.workspace, n.gone)).collect();
+    let (inside, none) = ((a.clone(), Some("书".to_string()), false), (b.clone(), None, false));
+    assert_eq!(told, [inside.clone(), none.clone(), none, inside]);
     assert_eq!(s.list(None, Some(&root.join("书"))).unwrap()[0].info.title, "甲二");
     assert_eq!(s.workspace_session(&root.join("书"), "新").unwrap(), a);
     s.delete(&a).unwrap();
+    assert!(notices.try_iter().any(|n| n.id == a && n.gone));
     assert!(matches!(s.get(&a), Err(SessionError::NotFound(_))));
     assert_eq!(s.list(None, None).unwrap().len(), 1);
 }

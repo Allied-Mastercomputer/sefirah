@@ -30,6 +30,7 @@ tokio = { version = "1.54.1", default-features = false, features = [
 workspace = true
 
 [dev-dependencies]
+am-changes-api.workspace = true
 am-model-api.workspace = true
 am-project-api.workspace = true
 am-run-api.workspace = true

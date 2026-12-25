@@ -101,6 +101,17 @@ struct Ctl {
 /// Who hears about a session's state, waiting and unread changes.
 pub(crate) type Notices = Arc<Mutex<Vec<Sender<SessionNotice>>>>;
 
+/// How the session of `meta` stands, for those who hear of changes.
+pub(crate) fn notice(meta: &Meta, state: SessionState, waiting: Option<Waiting>) -> SessionNotice {
+    let (id, workspace) = (meta.id.clone(), meta.workspace.clone());
+    SessionNotice { id, workspace, gone: false, state, waiting, unread: meta.unread() }
+}
+
+/// Tells `notice` to all who listen.
+pub(crate) fn announce(notices: &Notices, notice: &SessionNotice) {
+    lock(notices).retain(|n| n.send(notice.clone()).is_ok());
+}
+
 /// A started session.
 pub(crate) struct Live {
     pub(crate) id: String,
@@ -238,8 +249,7 @@ impl Live {
     }
 
     fn notify(&self, t: &Told) {
-        let notice = SessionNotice { id: self.id.clone(), state: t.state, waiting: t.waiting, unread: t.meta.unread() };
-        lock(&self.notices).retain(|n| n.send(notice.clone()).is_ok());
+        announce(&self.notices, &notice(&t.meta, t.state, t.waiting));
     }
 
     fn save_in(&self, t: &Told) {

@@ -82,7 +82,9 @@ pub(crate) const fn delivery(when: Delivery) -> HostDelivery {
     }
 }
 
-const fn waiting(w: HostWaiting) -> Waiting {
+/// What a session waits for, as the contract names it.
+#[must_use]
+pub const fn waiting(w: HostWaiting) -> Waiting {
     match w {
         HostWaiting::Approval => Waiting::Approval,
         HostWaiting::Question => Waiting::Question,

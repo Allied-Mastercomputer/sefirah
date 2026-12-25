@@ -1,0 +1,31 @@
+[package]
+name = "am-changes-serve"
+description = "The harness/changes/follow stream of a harness API: what changed on the host, found with one look at a time for all who follow, over what a harness tells of its own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+am-changes-api.workspace = true
+am-host-util.workspace = true
+am-project-api.workspace = true
+am-remote.workspace = true
+am-run-api.workspace = true
+am-run-serve = { path = "../am-run-serve" }
+am-session-api.workspace = true
+am-session-host = { path = "../am-session-host" }
+am-session-proto.workspace = true
+am-session-serve = { path = "../am-session-serve" }
+
+[dev-dependencies]
+am-remote-server = { path = "../am-remote-server" }
+am-system-api.workspace = true
+schemars = "1.2"
+serde.workspace = true
+serde_json.workspace = true
+ts-rs = { version = "12", features = ["no-serde-warnings"] }
+
+[lints]
+workspace = true

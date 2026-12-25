@@ -191,6 +191,10 @@ pub struct UsageView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionNotice {
     pub id: String,
+    /// The workspace, relative to the host's root when inside it.
+    pub workspace: Option<String>,
+    /// The session was deleted; the rest is what it was last.
+    pub gone: bool,
     pub state: am_session_proto::SessionState,
     pub waiting: Option<Waiting>,
     pub unread: bool,
