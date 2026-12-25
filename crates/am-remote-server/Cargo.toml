@@ -34,6 +34,7 @@ am-changes-api.workspace = true
 am-model-api.workspace = true
 am-project-api.workspace = true
 am-run-api.workspace = true
+am-search-api.workspace = true
 am-settings-api.workspace = true
 am-session-api.workspace = true
 schemars = "1.2"

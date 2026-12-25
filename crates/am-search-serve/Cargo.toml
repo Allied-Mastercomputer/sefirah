@@ -1,0 +1,25 @@
+[package]
+name = "am-search-serve"
+description = "The harness/search/query method of a harness API: what a workspace holds, found by name as a person types, over what a harness lists, with a matcher that ignores case and marks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+am-remote.workspace = true
+am-search-api.workspace = true
+am-session-api.workspace = true
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+am-remote-server = { path = "../am-remote-server" }
+am-system-api.workspace = true
+schemars = "1.2"
+serde.workspace = true
+serde_json.workspace = true
+ts-rs = { version = "12", features = ["no-serde-warnings"] }
+
+[lints]
+workspace = true
