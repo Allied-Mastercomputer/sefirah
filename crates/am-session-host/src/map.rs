@@ -108,6 +108,9 @@ impl LoopMap {
                 vec![SessionEvent::ToolDone { call, outcome, text: cut(&text) }]
             }
             LoopEvent::Notice { text } => vec![SessionEvent::Notice { level: Level::Info, text }],
+            LoopEvent::Compacted { before, .. } => {
+                vec![SessionEvent::Notice { level: Level::Info, text: LoopEvent::compacted_line(before) }]
+            }
             LoopEvent::TurnEnded { end, .. } => {
                 let mut out = Vec::new();
                 let outcome = match end.reason {
@@ -169,5 +172,22 @@ fn cut(text: &str) -> String {
     match text.char_indices().nth(RESULT) {
         Some((at, _)) => format!("{}…", &text[..at]),
         None => text.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use am_agent_loop::CompactReason;
+
+    use super::*;
+    use crate::ports::NoPrices;
+
+    #[test]
+    fn a_compaction_is_told_as_a_notice() {
+        let mut map = LoopMap::new(Arc::default(), Arc::new(NoPrices));
+        let event = LoopEvent::Compacted { reason: CompactReason::Auto, before: Some(160_000), summary: None };
+        let text = LoopEvent::compacted_line(Some(160_000));
+        assert!(text.contains("160000"), "{text}");
+        assert_eq!(map.event(event), [SessionEvent::Notice { level: Level::Info, text }]);
     }
 }
