@@ -24,7 +24,9 @@ pub enum AgentError {
     Setup(String),
 }
 
-/// The model-facing texts of an agent by key (refusals, notes); a missing key reads as the key.
+/// The model-facing texts of an agent by key (refusals, notes); a missing key reads as the key. The question tool asks
+/// for `ask_empty` (no question written), `ask_cancelled` (the turn stopped before an answer) and `ask_skipped` (the
+/// person skipped the question: an empty answer).
 pub type Texts = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
 /// What one session's agent is made of.

@@ -488,6 +488,22 @@ fn a_question_waits_for_the_first_answer() {
 }
 
 #[test]
+fn a_skipped_question_is_told_to_the_agent_as_skipped() {
+    let (s, id, _, _) = session(Some(vec![
+        Scripted::call_tool("q1", "ask", json!({"question": "主角叫什么？"})),
+        Scripted::say("那我先定一个"),
+    ]));
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "开始", Delivery::Steer, Vec::new()).unwrap();
+    let asked = feed_until(&feed, |e| matches!(e, SessionEvent::Question { .. }));
+    let Some(SessionEvent::Question { id: q, .. }) = asked.last() else { unreachable!() };
+    s.answer(&id, *q, "").unwrap();
+    let got = feed_until(&feed, turn_end);
+    // the test agent's texts read each key as itself
+    assert!(got.iter().any(|e| matches!(e, SessionEvent::ToolDone { text, .. } if text == "ask_skipped")), "{got:?}");
+}
+
+#[test]
 fn a_write_is_shown_as_a_diff_and_a_revert_puts_it_back() {
     let (s, id, root, _) =
         session(Some(vec![Scripted::call_tool("w1", "write", json!({"text": "新的一章"})), Scripted::say("写好了")]));

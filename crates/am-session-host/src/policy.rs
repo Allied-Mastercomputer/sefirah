@@ -47,6 +47,8 @@ impl SessionTools {
             .and_then(Value::as_array)
             .map_or_else(Vec::new, |a| a.iter().filter_map(Value::as_str).map(str::to_string).collect());
         match self.session.0.ask(&text, options, cancel) {
+            // an empty answer is the person's skip, told apart from an answer that was lost
+            Some(answer) if answer.trim().is_empty() => ToolOutput::ok((self.texts)("ask_skipped")),
             Some(answer) => ToolOutput::ok(answer),
             None => ToolOutput::failed((self.texts)("ask_cancelled")),
         }
