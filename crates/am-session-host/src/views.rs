@@ -167,8 +167,8 @@ pub struct Choices {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Command {
     /// Typed after the slash.
-    pub name: &'static str,
-    pub about: &'static str,
+    pub name: String,
+    pub about: String,
 }
 
 /// One turn's usage.

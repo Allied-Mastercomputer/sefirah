@@ -104,12 +104,11 @@ impl AgentMaker for Maker {
             context: None,
             config,
             texts: Arc::new(str::to_string),
-            skills: vec![root_skills(workspace)],
         })
     }
 
-    fn profile(&self, _: Option<&Path>) -> Profile {
-        self.1()
+    fn profile(&self, workspace: Option<&Path>) -> Profile {
+        Profile { skills: vec![root_skills(workspace)], ..self.1() }
     }
 }
 
@@ -724,7 +723,7 @@ fn turns_are_priced_counted_and_marked_read() {
     let seen: Vec<_> = notices.try_iter().collect();
     assert!(seen.iter().any(|n| n.state == SessionState::Running));
     assert_eq!(s.choices(&id).unwrap().models, ["fake", "fake-2"]);
-    assert!(s.commands().iter().any(|c| c.name == "fork"));
+    assert!(s.commands(&id).unwrap().iter().any(|c| c.name == "fork"));
 }
 
 #[test]
@@ -935,4 +934,9 @@ fn a_skill_is_listed_loaded_by_the_model_and_invoked_by_the_person() {
     assert!(text.starts_with("<skill_content name=\"outline\">") && text.contains("Write the beats."), "{text}");
     let Some(Message::User { text }) = requests[2].messages.last() else { panic!("{:?}", requests[2]) };
     assert!(text.contains("Write the beats.") && text.ends_with("第三卷"), "{text}");
+    let offered = s.commands(&id).unwrap();
+    assert!(
+        offered.iter().any(|c| c.name == "outline" && c.about == "Plan a volume before writing it."),
+        "{offered:?}"
+    );
 }

@@ -42,15 +42,15 @@ pub enum SessionError {
     Store(#[from] StoreError),
 }
 
-/// The commands a session's composer offers.
-const COMMANDS: &[Command] = &[
-    Command { name: "new", about: "Start a new session in the same workspace" },
-    Command { name: "fork", about: "Copy this session up to here into a new one" },
-    Command { name: "retry", about: "Go on from where a failed or stopped turn left off" },
-    Command { name: "cancel", about: "Stop the turn in flight" },
-    Command { name: "compact", about: "Sum up the earlier conversation so that the model has room again" },
-    Command { name: "model", about: "Pick the model and thinking effort" },
-    Command { name: "mode", about: "Ask before writes, plan only, or write the allowed tools on its own" },
+/// The built-in commands a session's composer offers: name and what it does.
+pub(crate) const COMMANDS: &[(&str, &str)] = &[
+    ("new", "Start a new session in the same workspace"),
+    ("fork", "Copy this session up to here into a new one"),
+    ("retry", "Go on from where a failed or stopped turn left off"),
+    ("cancel", "Stop the turn in flight"),
+    ("compact", "Sum up the earlier conversation so that the model has room again"),
+    ("model", "Pick the model and thinking effort"),
+    ("mode", "Ask before writes, plan only, or write the allowed tools on its own"),
 ];
 
 struct Shared {
@@ -402,10 +402,24 @@ impl Sessions {
         Choices { models: profile.models, efforts: Effort::ALL.to_vec(), modes: Mode::ALL.to_vec(), defaults }
     }
 
-    /// The commands the composer offers.
-    #[must_use]
-    pub fn commands(&self) -> Vec<Command> {
-        COMMANDS.to_vec()
+    /// The commands the composer offers in session `id`: the built-in ones, then the skills of its workspace the
+    /// person may load with `/name` (a built-in command wins a name).
+    ///
+    /// # Errors
+    /// No such session.
+    pub fn commands(&self, id: &str) -> Result<Vec<Command>, SessionError> {
+        let meta = self.shared.store.meta(id).map_err(|_| SessionError::NotFound(id.to_string()))?;
+        let profile = self.shared.maker.profile(self.workspace_dir(meta.workspace.as_deref()).as_deref());
+        let mut out: Vec<Command> = COMMANDS
+            .iter()
+            .map(|(name, about)| Command { name: (*name).to_string(), about: (*about).to_string() })
+            .collect();
+        for skill in crate::skills::discover(&profile.skills) {
+            if skill.user && !COMMANDS.iter().any(|(name, _)| *name == skill.name) {
+                out.push(Command { name: skill.name, about: skill.description });
+            }
+        }
+        Ok(out)
     }
 
     /// Remove the session and its history; a running turn is cancelled first.

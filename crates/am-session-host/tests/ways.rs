@@ -81,7 +81,6 @@ impl AgentMaker for Maker {
             context: None,
             config: LoopConfig::new(name),
             texts: Arc::new(str::to_string),
-            skills: Vec::new(),
         })
     }
 

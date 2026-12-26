@@ -151,8 +151,9 @@ fn build(live: &Arc<Live>, shop: &Workshop, settings: &Settings) -> Result<Runne
         config.thinking = Some(effort.thinking());
     }
     let offers = parts.tools.tools().iter().any(|t| t.spec.name == SKILL);
-    let skills = Arc::new(if offers { skills::discover(&parts.skills) } else { Vec::new() });
-    let prompt: Arc<dyn PromptSource> = match skills::catalog(&skills, &parts.texts) {
+    let skills = Arc::new(skills::discover(&live.profile.skills));
+    let catalog = if offers { skills::catalog(&skills, &parts.texts) } else { None };
+    let prompt: Arc<dyn PromptSource> = match catalog {
         Some(catalog) => Arc::new(WithCatalog { inner: parts.prompt, catalog }),
         None => parts.prompt,
     };

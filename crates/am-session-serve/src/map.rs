@@ -157,7 +157,7 @@ pub(crate) fn choices(c: Choices, workspaces: &dyn Workspaces) -> SessionChoices
 
 #[allow(clippy::needless_pass_by_value, reason = "it maps the host's command list item by item")]
 pub(crate) fn command(c: Command) -> SlashCommand {
-    SlashCommand { name: c.name.to_owned(), summary: c.about.to_owned(), args: None }
+    SlashCommand { name: c.name, summary: c.about, args: None }
 }
 
 pub(crate) fn usage(u: UsageView) -> SessionUsage {

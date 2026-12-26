@@ -186,6 +186,9 @@ pub(crate) fn load(skills: &[Skill], input: &Value, texts: &Texts) -> ToolOutput
 pub(crate) fn expand(skills: &[Skill], prompt: &str) -> Option<String> {
     let rest = prompt.strip_prefix('/')?;
     let (name, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    if crate::sessions::COMMANDS.iter().any(|(builtin, _)| *builtin == name) {
+        return None;
+    }
     let skill = skills.iter().find(|s| s.name == name && s.user)?;
     let (_, body) = read(&skill.dir).ok()?;
     let block = envelope(skill, &body);

@@ -193,8 +193,8 @@ fn choices(s: &Served, p: SessionChoicesParams) -> Result<SessionChoices, WireEr
     Ok(map::choices(choices, s.workspaces.as_ref()))
 }
 
-fn commands(s: &Served, _: SessionCommandsParams) -> Result<Vec<SlashCommand>, WireError> {
-    Ok(s.sessions.commands().into_iter().map(map::command).collect())
+fn commands(s: &Served, p: SessionCommandsParams) -> Result<Vec<SlashCommand>, WireError> {
+    Ok(s.sessions.commands(&p.session.0).map_err(map::error)?.into_iter().map(map::command).collect())
 }
 
 fn usage(s: &Served, p: SessionUsageParams) -> Result<SessionUsage, WireError> {

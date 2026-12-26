@@ -39,9 +39,6 @@ pub struct Parts {
     /// effort once the person picks one.
     pub config: LoopConfig,
     pub texts: Texts,
-    /// Folders that hold skill folders, the first winning a name found twice; used when the tools offer
-    /// [`crate::SKILL`].
-    pub skills: Vec<PathBuf>,
 }
 
 /// What runs a session's turns. The tools, prompt, approvals and history are the session's either way.
@@ -108,6 +105,9 @@ pub struct Profile {
     /// The most characters of a tool result the model gets in the call; a longer one is kept whole when the maker
     /// offers [`crate::READ_RESULT`] (`None`: [`crate::RESULT_LIMIT`]).
     pub result_limit: Option<usize>,
+    /// Folders that hold skill folders, the first winning a name found twice: offered as `/name` commands, and to
+    /// the model when the tools offer [`crate::SKILL`].
+    pub skills: Vec<PathBuf>,
     /// The price of a model call.
     pub pricing: Arc<dyn Pricing>,
 }
@@ -121,6 +121,7 @@ impl Default for Profile {
             auto_allow: BTreeSet::new(),
             ask_each_time: BTreeSet::new(),
             result_limit: None,
+            skills: Vec::new(),
             pricing: Arc::new(NoPrices),
         }
     }
@@ -135,6 +136,7 @@ impl std::fmt::Debug for Profile {
             .field("auto_allow", &self.auto_allow)
             .field("ask_each_time", &self.ask_each_time)
             .field("result_limit", &self.result_limit)
+            .field("skills", &self.skills)
             .finish_non_exhaustive()
     }
 }
