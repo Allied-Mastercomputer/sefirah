@@ -116,6 +116,9 @@ pub struct SessionView {
     /// The workspace, relative to the host's root when inside it.
     pub workspace: Option<String>,
     pub pinned: bool,
+    pub archived: bool,
+    /// The session it was forked from, and the last event it took over.
+    pub forked: Option<(String, u64)>,
     /// When it last changed (RFC 3339).
     pub updated: String,
     pub waiting: Option<Waiting>,
@@ -156,6 +159,8 @@ pub struct Choices {
     pub models: Vec<String>,
     pub efforts: Vec<Effort>,
     pub modes: Vec<Mode>,
+    /// What holds where a session picks nothing; none for what the harness does not tell.
+    pub defaults: Settings,
 }
 
 /// A command the composer offers in a session.
@@ -185,6 +190,8 @@ pub struct UsageView {
     pub context_used: Option<u64>,
     /// The model's window, when configured.
     pub context_window: Option<u64>,
+    /// How many times the conversation was compacted.
+    pub compacted: u32,
 }
 
 /// A change of a session the change feed reports.

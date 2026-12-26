@@ -365,7 +365,28 @@ impl Live {
         if mode == Mode::Auto {
             allowed.extend(self.profile.auto_allow.iter().cloned());
         }
+        allowed.retain(|tool| self.may_always(tool));
         (mode, allowed)
+    }
+
+    /// Whether `tool` may be allowed for more than the call that asks.
+    pub(crate) fn may_always(&self, tool: &str) -> bool {
+        !self.profile.ask_each_time.contains(tool)
+    }
+
+    /// Put the session away, or take it back into the list; it is not put away while a turn runs.
+    pub(crate) fn archive(&self, archived: bool) -> Result<(), SessionError> {
+        let mut t = lock(&self.told);
+        if t.journal.is_none() {
+            return Err(SessionError::ReadOnly(self.id.clone()));
+        }
+        if archived && t.busy {
+            return Err(SessionError::Busy(self.id.clone()));
+        }
+        t.meta.archived = archived;
+        self.store.save(&t.meta)?;
+        self.notify(&t);
+        Ok(())
     }
 
     /// The events with a seq of `from` or later.
@@ -409,6 +430,15 @@ impl Live {
         (Snapshot { view, events, queue: t.meta.queue.clone() }, rx)
     }
 
+    /// A session that goes on is no longer archived.
+    fn take_back(&self, t: &mut Told) {
+        if t.meta.archived {
+            t.meta.archived = false;
+            self.save_in(t);
+            self.notify(t);
+        }
+    }
+
     fn queue_changed(&self, t: &mut Told) {
         let queue = t.meta.queue.clone();
         t.subs.retain(|s| match s {
@@ -450,6 +480,7 @@ impl Live {
         if !t.busy {
             let Some(turns) = turns else { return Err(SessionError::Ended(self.id.clone())) };
             t.busy = true;
+            self.take_back(&mut t);
             self.tell_in(&mut t, SessionEvent::Prompt { text: text.to_string() });
             self.messages.push(text);
             drop(t);
@@ -574,6 +605,7 @@ impl Live {
             return Err(SessionError::Ended(self.id.clone()));
         };
         t.busy = true;
+        self.take_back(&mut t);
         drop(t);
         if turns.send(Work::Resume).is_err() {
             lock(&self.told).busy = false;
@@ -598,11 +630,12 @@ impl Live {
         cancel
     }
 
-    /// Answer the approval of `call`; `always` allows its tool for the rest of the session. The first answer wins.
+    /// Answer the approval of `call`; `always` allows its tool for the rest of the session, unless the tool asks each
+    /// time. The first answer wins.
     pub(crate) fn approve(&self, call: CallId, allow: bool, always: bool) -> Result<(), SessionError> {
         let waiting = lock(&self.ctl).approvals.remove(&call);
         let Some((tool, answer)) = waiting else { return Ok(()) };
-        if allow && always {
+        if allow && always && self.may_always(&tool) {
             self.update(|m| {
                 m.allowed.insert(tool);
             })?;
@@ -709,6 +742,8 @@ pub(crate) fn view_of(meta: &Meta, state: SessionState, waiting: Option<Waiting>
         info,
         workspace: meta.workspace.clone(),
         pinned: meta.pinned,
+        archived: meta.archived,
+        forked: meta.forked.clone(),
         updated,
         waiting,
         settings: meta.settings.clone(),

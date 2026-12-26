@@ -4,14 +4,15 @@ use crate::Workspaces;
 use am_remote::{ErrorCode, Seq, Timestamp, WireError};
 use am_session_api::{
     Attachment, ContextMeter, Delivery, Effort, Mode, ModelChoice, QueueId, QueuedPrompt, SessionChoices, SessionEntry,
-    SessionErrorCode, SessionFollowItem, SessionRow, SessionSettings, SessionUsage, SlashCommand, Stamped, TurnUsage,
-    UsageTotals, Waiting, WorkRef, WorkspaceId,
+    SessionErrorCode, SessionFollowItem, SessionOrigin, SessionRow, SessionSettings, SessionUsage, SlashCommand,
+    Stamped, TurnUsage, UsageTotals, Waiting, WorkRef, WorkspaceId,
 };
 use am_session_host::views::{
     Choices, Command, Effort as HostEffort, Entry, Feed, Mode as HostMode, Queued, SessionView, Settings, Snapshot,
     Totals, UsageView, Waiting as HostWaiting,
 };
 use am_session_host::{Delivery as HostDelivery, SessionError};
+use am_session_proto::SessionId;
 
 /// A session host error as the wire's: `session/not-found`, `session/busy` (also for a session another process
 /// drives or one with no agent, with the reason in the message), `request/invalid` and `internal`.
@@ -34,6 +35,8 @@ pub(crate) fn row(view: SessionView, workspaces: &dyn Workspaces) -> SessionRow 
         info: view.info,
         workspace: view.workspace.as_deref().map(|w| workspaces.id(w)),
         pinned: view.pinned,
+        archived: view.archived,
+        forked: view.forked.map(|(session, at)| SessionOrigin { session: SessionId(session), at: Seq(at) }),
         updated: view.updated,
         waiting: view.waiting.map(waiting),
         unread: view.unread,
@@ -148,6 +151,7 @@ pub(crate) fn choices(c: Choices, workspaces: &dyn Workspaces) -> SessionChoices
         models,
         efforts: c.efforts.into_iter().map(effort).collect(),
         modes: c.modes.into_iter().map(mode).collect(),
+        defaults: settings(&c.defaults),
     }
 }
 
@@ -169,5 +173,6 @@ pub(crate) fn usage(u: UsageView) -> SessionUsage {
             .collect(),
         total: totals(&u.totals),
         context,
+        compacted: u.compacted,
     }
 }

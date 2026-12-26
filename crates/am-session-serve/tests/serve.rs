@@ -195,6 +195,45 @@ fn settings_choices_commands_and_usage() {
 }
 
 #[test]
+fn a_session_is_opened_with_settings_picked_before_it() {
+    let r = router(Vec::new());
+    let choices = call(&r, "harness/session/choices", json!({ "workspace": "ws" }));
+    assert_eq!(choices["defaults"], json!({ "model": "fake", "effort": null, "mode": "ask" }));
+    assert_eq!(call(&r, "harness/session/choices", json!({}))["models"], choices["models"]);
+    let picked = json!({ "model": "fake", "effort": "low", "mode": "plan" });
+    let args = |request: &str, settings: &Value| json!({ "request_id": request, "title": "t", "workspace": "ws", "settings": settings });
+    let row = call(&r, "harness/session/open", args("o1", &picked));
+    assert_eq!(row["settings"], picked);
+    let id = row["info"]["id"].clone();
+    for (method, refused) in [
+        ("harness/session/open", args("o2", &json!({ "model": "other", "effort": null, "mode": null }))),
+        ("harness/session/choices", json!({ "workspace": "nowhere" })),
+        ("harness/session/choices", json!({ "workspace": "ws", "session": id })),
+    ] {
+        assert_eq!(r.call(method, refused).unwrap_err().code, ErrorCode::REQUEST_INVALID, "{method}");
+    }
+    assert_eq!(call(&r, "harness/session/list", json!({}))["items"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn an_archived_session_is_listed_apart_and_a_fork_names_its_origin() {
+    let r = router(Vec::new());
+    let id = open(&r, "old");
+    let fork = call(&r, "harness/session/fork", json!({ "request_id": "f1", "session": id, "title": "branch" }));
+    assert_eq!(fork["forked"], json!({ "session": id, "at": 0 }));
+    call(&r, "harness/session/archive", json!({ "request_id": "a1", "session": id, "archived": true }));
+    let ids = |args: Value| {
+        let rows = call(&r, "harness/session/list", args)["items"].as_array().unwrap().clone();
+        rows.iter().map(|row| row["info"]["id"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(json!({})), [fork["info"]["id"].clone()]);
+    assert_eq!(ids(json!({ "archived": false })), [fork["info"]["id"].clone()]);
+    assert_eq!(ids(json!({ "archived": true, "workspace": "ws" })), [json!(id)]);
+    call(&r, "harness/session/archive", json!({ "request_id": "a2", "session": id, "archived": false }));
+    assert_eq!(ids(json!({})).len(), 2);
+}
+
+#[test]
 fn a_followed_prompt_shows_its_turn_and_its_history() {
     let r = router(vec![Scripted::say("hello there")]);
     let id = open(&r, "talk");

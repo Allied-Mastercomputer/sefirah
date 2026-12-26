@@ -11,7 +11,7 @@ use am_backend_proto::{Env, ModelCall};
 
 use super::digest::hex64;
 use super::ports::{NoPrices, Pricing};
-use super::views::Settings;
+use super::views::{Effort, Settings};
 
 /// Why a session has no agent; the text is the maker's and is shown to the author.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -95,15 +95,27 @@ pub struct Profile {
     pub models: Vec<String>,
     /// The model's context window in tokens.
     pub context_window: Option<u64>,
+    /// The thinking effort of a session that picks none, for its pickers; none when it is not told.
+    pub effort: Option<Effort>,
     /// Tools that run without asking in the `auto` mode.
     pub auto_allow: BTreeSet<String>,
+    /// Tools whose calls that ask do so each time: neither `auto_allow` nor an "always" of the person's lets them run
+    /// unasked. For what is hard to take back or costs money.
+    pub ask_each_time: BTreeSet<String>,
     /// The price of a model call.
     pub pricing: Arc<dyn Pricing>,
 }
 
 impl Default for Profile {
     fn default() -> Profile {
-        Profile { models: Vec::new(), context_window: None, auto_allow: BTreeSet::new(), pricing: Arc::new(NoPrices) }
+        Profile {
+            models: Vec::new(),
+            context_window: None,
+            effort: None,
+            auto_allow: BTreeSet::new(),
+            ask_each_time: BTreeSet::new(),
+            pricing: Arc::new(NoPrices),
+        }
     }
 }
 
@@ -112,7 +124,9 @@ impl std::fmt::Debug for Profile {
         f.debug_struct("Profile")
             .field("models", &self.models)
             .field("context_window", &self.context_window)
+            .field("effort", &self.effort)
             .field("auto_allow", &self.auto_allow)
+            .field("ask_each_time", &self.ask_each_time)
             .finish_non_exhaustive()
     }
 }

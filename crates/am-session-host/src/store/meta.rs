@@ -22,6 +22,9 @@ pub struct Meta {
     pub workspace: Option<String>,
     #[serde(default)]
     pub pinned: bool,
+    /// Put away by the person: left out of the list unless it is asked for.
+    #[serde(default)]
+    pub archived: bool,
     pub created: String,
     /// When the session last changed.
     pub updated: String,
@@ -64,6 +67,7 @@ impl Meta {
             title: title.to_string(),
             workspace,
             pinned: false,
+            archived: false,
             created: now.to_string(),
             updated: now.to_string(),
             settings: Settings::default(),
@@ -161,5 +165,14 @@ mod tests {
         write(&path, &m).unwrap();
         assert_eq!(read(&path).unwrap(), m);
         assert!(!path.with_extension("tmp").exists());
+    }
+
+    #[test]
+    fn a_meta_without_the_later_fields_loads() {
+        let dir = super::super::tests::tempdir();
+        let path = dir.join("meta.json");
+        std::fs::write(&path, r#"{ "id": "s", "title": "t", "created": "now", "updated": "now" }"#).unwrap();
+        let read = read(&path).unwrap();
+        assert!(!read.archived && !read.pinned && read.forked.is_none());
     }
 }

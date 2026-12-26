@@ -10,14 +10,15 @@ use crate::{map, Served};
 use am_remote::host::{Feed, Router, Uplinks};
 use am_remote::{Accepted, Cursor, ErrorCode, NoUplink, Page, PageRequest, RequestId, WireError};
 use am_session_api::{
-    Answer, ApprovalScope, Approve, Attachment, Cancel, Choices, Commands, Configure, Delete, Follow, Fork, History,
-    List, Mark, Open, Pin, Prompt, QueueEdit, QueueMove, QueueRemove, QueueSend, Rename, Retry, Revert,
-    SessionAnswerParams, SessionApproveParams, SessionCancelParams, SessionChoices, SessionChoicesParams,
-    SessionCommandsParams, SessionConfigureParams, SessionDeleteParams, SessionEntry, SessionErrorCode,
-    SessionFollowItem, SessionFollowParams, SessionForkParams, SessionHistoryParams, SessionListParams,
-    SessionMarkParams, SessionOpenParams, SessionPinParams, SessionPromptParams, SessionQueueEditParams,
-    SessionQueueMoveParams, SessionQueueRemoveParams, SessionQueueSendParams, SessionRenameParams, SessionRetryParams,
-    SessionRevertParams, SessionRow, SessionSettings, SessionUsage, SessionUsageParams, SlashCommand, Usage,
+    Answer, ApprovalScope, Approve, Archive, Attachment, Cancel, Choices, Commands, Configure, Delete, Follow, Fork,
+    History, List, Mark, Open, Pin, Prompt, QueueEdit, QueueMove, QueueRemove, QueueSend, Rename, Retry, Revert,
+    SessionAnswerParams, SessionApproveParams, SessionArchiveParams, SessionCancelParams, SessionChoices,
+    SessionChoicesParams, SessionCommandsParams, SessionConfigureParams, SessionDeleteParams, SessionEntry,
+    SessionErrorCode, SessionFollowItem, SessionFollowParams, SessionForkParams, SessionHistoryParams,
+    SessionListParams, SessionMarkParams, SessionOpenParams, SessionPinParams, SessionPromptParams,
+    SessionQueueEditParams, SessionQueueMoveParams, SessionQueueRemoveParams, SessionQueueSendParams,
+    SessionRenameParams, SessionRetryParams, SessionRevertParams, SessionRow, SessionSettings, SessionUsage,
+    SessionUsageParams, SlashCommand, Usage,
 };
 use am_session_host::SessionError;
 use std::sync::Arc;
@@ -43,6 +44,7 @@ pub(crate) fn register(router: Router, served: &Arc<Served>) -> Router {
         .on::<History>(with(served, history))
         .on::<Rename>(with(served, rename))
         .on::<Pin>(with(served, pin))
+        .on::<Archive>(with(served, archive))
         .on::<Mark>(with(served, mark))
         .on::<Delete>(with(served, delete))
         .on::<Fork>(with(served, fork))
@@ -66,14 +68,20 @@ pub(crate) fn register(router: Router, served: &Arc<Served>) -> Router {
 fn list(s: &Served, p: SessionListParams) -> Result<Page<SessionRow>, WireError> {
     let (from, limit) = window(&p.page)?;
     let filter = p.workspace.as_ref().map(|id| s.workspaces.path(id)).transpose()?;
-    let views = s.sessions.list(p.query.as_deref(), filter.as_deref()).map_err(map::error)?;
+    let (query, filter) = (p.query.as_deref(), filter.as_deref());
+    let views = match p.archived {
+        Some(true) => s.sessions.archived(query, filter),
+        _ => s.sessions.list(query, filter),
+    }
+    .map_err(map::error)?;
     let rows = views.into_iter().skip(from as usize).take(limit as usize + 1);
     Ok(cut(rows.map(|v| map::row(v, s.workspaces.as_ref())).collect(), from, limit))
 }
 
 fn open(s: &Served, p: SessionOpenParams) -> Result<SessionRow, WireError> {
     let path = p.workspace.as_ref().map(|id| s.workspaces.path(id)).transpose()?;
-    let view = s.sessions.open(path.as_deref(), &p.title).map_err(map::error)?;
+    let settings = p.settings.as_ref().map_or_default(map::settings_in);
+    let view = s.sessions.open_with(path.as_deref(), &p.title, settings).map_err(map::error)?;
     Ok(map::row(view, s.workspaces.as_ref()))
 }
 
@@ -89,6 +97,10 @@ fn rename(s: &Served, p: SessionRenameParams) -> Result<Accepted, WireError> {
 
 fn pin(s: &Served, p: SessionPinParams) -> Result<Accepted, WireError> {
     done(s.sessions.pin(&p.session.0, p.pinned), p.request_id)
+}
+
+fn archive(s: &Served, p: SessionArchiveParams) -> Result<Accepted, WireError> {
+    done(s.sessions.archive(&p.session.0, p.archived), p.request_id)
 }
 
 fn mark(s: &Served, p: SessionMarkParams) -> Result<Accepted, WireError> {
@@ -163,7 +175,16 @@ fn configure(s: &Served, p: SessionConfigureParams) -> Result<SessionSettings, W
 }
 
 fn choices(s: &Served, p: SessionChoicesParams) -> Result<SessionChoices, WireError> {
-    let choices = s.sessions.choices(&p.session.0).map_err(map::error)?;
+    let choices = match (&p.session, &p.workspace) {
+        (Some(_), Some(_)) => {
+            return Err(WireError::new(ErrorCode::REQUEST_INVALID, "name a session or a workspace, not both"));
+        }
+        (Some(session), None) => s.sessions.choices(&session.0).map_err(map::error)?,
+        (None, workspace) => {
+            let path = workspace.as_ref().map(|id| s.workspaces.path(id)).transpose()?;
+            s.sessions.workspace_choices(path.as_deref())
+        }
+    };
     Ok(map::choices(choices, s.workspaces.as_ref()))
 }
 

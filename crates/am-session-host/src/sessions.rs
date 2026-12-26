@@ -14,7 +14,7 @@ use am_session_tools::LocalTools;
 use super::digest::hex64;
 use super::files::FilesHook;
 use super::live::{announce, lock, notice, turns, view_of, Delivery, Live, Notices, Start};
-use super::maker::AgentMaker;
+use super::maker::{AgentMaker, Profile};
 use super::ports::{CallHook, Ports};
 use super::store::{self, rfc3339, Journal, Meta, Record, Store, StoreError};
 use super::views::{
@@ -180,12 +180,24 @@ impl Sessions {
         Ok(live)
     }
 
-    /// The sessions, pinned first, then the latest changed; narrowed to those whose title or prompts hold `query`,
-    /// or to one workspace's. Cold sessions are read from their files, not started.
+    /// The sessions that are not archived, pinned first, then the latest changed; narrowed to those whose title or
+    /// prompts hold `query`, or to one workspace's. Cold sessions are read from their files, not started.
     ///
     /// # Errors
     /// None today; reserved for a store that can fail as a whole.
     pub fn list(&self, query: Option<&str>, workspace: Option<&Path>) -> Result<Vec<SessionView>, SessionError> {
+        Ok(self.listed(query, workspace, false))
+    }
+
+    /// The archived sessions, in the order of [`Sessions::list`] and narrowed the same way.
+    ///
+    /// # Errors
+    /// None today; reserved for a store that can fail as a whole.
+    pub fn archived(&self, query: Option<&str>, workspace: Option<&Path>) -> Result<Vec<SessionView>, SessionError> {
+        Ok(self.listed(query, workspace, true))
+    }
+
+    fn listed(&self, query: Option<&str>, workspace: Option<&Path>, archived: bool) -> Vec<SessionView> {
         let workspace = workspace.map(|w| self.workspace_name(w));
         let live = lock(&self.shared.live).clone();
         let mut out: Vec<SessionView> = self
@@ -193,6 +205,7 @@ impl Sessions {
             .store
             .metas()
             .into_iter()
+            .filter(|m| m.archived == archived)
             .filter(|m| workspace.is_none() || m.workspace == workspace)
             .filter(|m| query.is_none_or(|q| self.matches(m, q)))
             .map(|m| match live.get(&m.id) {
@@ -201,7 +214,7 @@ impl Sessions {
             })
             .collect();
         out.sort_by(|a, b| b.pinned.cmp(&a.pinned).then_with(|| b.updated.cmp(&a.updated)));
-        Ok(out)
+        out
     }
 
     fn matches(&self, meta: &Meta, query: &str) -> bool {
@@ -233,7 +246,24 @@ impl Sessions {
     /// # Errors
     /// Its folder cannot be written.
     pub fn open(&self, workspace: Option<&Path>, title: &str) -> Result<SessionView, SessionError> {
-        let meta = Meta::new(&self.new_id(), title, workspace.map(|w| self.workspace_name(w)), &self.now());
+        self.open_with(workspace, title, Settings::default())
+    }
+
+    /// A new idle session whose first turn runs with `settings`.
+    ///
+    /// # Errors
+    /// A model the workspace does not offer, or its folder cannot be written.
+    pub fn open_with(
+        &self,
+        workspace: Option<&Path>,
+        title: &str,
+        settings: Settings,
+    ) -> Result<SessionView, SessionError> {
+        if settings.model.is_some() {
+            offered(&self.shared.maker.profile(workspace), &settings)?;
+        }
+        let mut meta = Meta::new(&self.new_id(), title, workspace.map(|w| self.workspace_name(w)), &self.now());
+        meta.settings = settings;
         self.shared.store.create(&meta)?;
         self.announce(&meta, false);
         Ok(view_of(&meta, SessionState::Idle, None, None))
@@ -245,7 +275,7 @@ impl Sessions {
         announce(&self.shared.notices, &notice);
     }
 
-    /// The latest session over the workspace at `workspace`, or a new one titled `title`.
+    /// The latest session over the workspace at `workspace` that is not archived, or a new one titled `title`.
     ///
     /// # Errors
     /// A new session's folder cannot be written.
@@ -256,7 +286,7 @@ impl Sessions {
             .store
             .metas()
             .into_iter()
-            .filter(|m| m.workspace.as_deref() == Some(&name))
+            .filter(|m| !m.archived && m.workspace.as_deref() == Some(&name))
             .max_by(|a, b| a.updated.cmp(&b.updated).then_with(|| a.id.cmp(&b.id)));
         match latest {
             Some(m) => Ok(m.id),
@@ -284,6 +314,14 @@ impl Sessions {
         self.change(id, |m| m.pinned = pinned)
     }
 
+    /// Put the session away, or take it back into the list; the next prompt takes it back too.
+    ///
+    /// # Errors
+    /// No such session, another process drives it, or a turn runs.
+    pub fn archive(&self, id: &str, archived: bool) -> Result<(), SessionError> {
+        self.live(id)?.archive(archived)
+    }
+
     /// Mark the session read up to its last turn, or unread.
     ///
     /// # Errors
@@ -300,12 +338,7 @@ impl Sessions {
     /// No such session, another process drives it, or a model it may not pick.
     pub fn configure(&self, id: &str, settings: Settings) -> Result<(), SessionError> {
         let live = self.live(id)?;
-        if let Some(model) = &settings.model {
-            let models = &live.profile.models;
-            if !models.is_empty() && !models.contains(model) {
-                return Err(SessionError::Invalid(format!("model {model} is not one this workspace offers")));
-            }
-        }
+        offered(&live.profile, &settings)?;
         live.update(|m| m.settings = settings)
     }
 
@@ -315,8 +348,16 @@ impl Sessions {
     /// No such session.
     pub fn choices(&self, id: &str) -> Result<Choices, SessionError> {
         let meta = self.shared.store.meta(id).map_err(|_| SessionError::NotFound(id.to_string()))?;
-        let profile = self.shared.maker.profile(self.workspace_dir(meta.workspace.as_deref()).as_deref());
-        Ok(Choices { models: profile.models, efforts: Effort::ALL.to_vec(), modes: Mode::ALL.to_vec() })
+        Ok(self.workspace_choices(self.workspace_dir(meta.workspace.as_deref()).as_deref()))
+    }
+
+    /// What a session over the workspace at `workspace` (none: no workspace) may pick, before it is there.
+    #[must_use]
+    pub fn workspace_choices(&self, workspace: Option<&Path>) -> Choices {
+        let profile = self.shared.maker.profile(workspace);
+        let defaults =
+            Settings { model: profile.models.first().cloned(), effort: profile.effort, mode: Some(Mode::default()) };
+        Choices { models: profile.models, efforts: Effort::ALL.to_vec(), modes: Mode::ALL.to_vec(), defaults }
     }
 
     /// The commands the composer offers.
@@ -426,7 +467,8 @@ impl Sessions {
         Ok(())
     }
 
-    /// Allow or deny a call that waits; `always` allows its tool for the rest of the session.
+    /// Allow or deny a call that waits; `always` allows its tool for the rest of the session, unless the harness has the
+    /// tool ask each time.
     ///
     /// # Errors
     /// No such session, or another process drives it.
@@ -483,8 +525,10 @@ impl Sessions {
         let live = self.live(id)?;
         let mut turns = Vec::new();
         let mut last = None;
+        let mut compacted = 0;
         for e in live.entries(0) {
             match e.event {
+                SessionEvent::Compacted { .. } => compacted += 1,
                 SessionEvent::Usage { model, tokens, cost_micros } => last = Some((model, tokens, cost_micros)),
                 SessionEvent::TurnEnd { .. } => {
                     if let Some((model, tokens, cost_micros)) = last.take() {
@@ -499,6 +543,7 @@ impl Sessions {
             totals: live.meta().usage,
             context_used: live.context(),
             context_window: live.profile.context_window,
+            compacted,
         })
     }
 
@@ -612,6 +657,16 @@ impl Sessions {
 
     pub(crate) fn live_of(&self, id: &str) -> Result<Arc<Live>, SessionError> {
         self.live(id)
+    }
+}
+
+/// Whether a session with `profile` may run with `settings`.
+fn offered(profile: &Profile, settings: &Settings) -> Result<(), SessionError> {
+    match &settings.model {
+        Some(model) if !profile.models.is_empty() && !profile.models.contains(model) => {
+            Err(SessionError::Invalid(format!("model {model} is not one this workspace offers")))
+        }
+        _ => Ok(()),
     }
 }
 

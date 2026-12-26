@@ -1,6 +1,7 @@
 //! Sessions over a scripted model and fake tools, as a frontend sees them: durable, resumable,
 //! shared by several clients.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Receiver;
@@ -66,7 +67,12 @@ impl Pricing for PerToken {
 }
 
 /// Agents on one shared scripted model (so its requests can be read); `None`: no agent configured.
-struct Maker(Option<FakeModel>);
+struct Maker(Option<FakeModel>, fn() -> Profile);
+
+/// What the agents of most tests offer.
+fn offers() -> Profile {
+    Profile { models: vec!["fake".into(), "fake-2".into()], pricing: Arc::new(PerToken), ..Profile::default() }
+}
 
 impl AgentMaker for Maker {
     #[allow(clippy::expect_used, reason = "every session of these tests has a workspace")]
@@ -88,7 +94,7 @@ impl AgentMaker for Maker {
     }
 
     fn profile(&self, _: Option<&Path>) -> Profile {
-        Profile { models: vec!["fake".into(), "fake-2".into()], pricing: Arc::new(PerToken), ..Profile::default() }
+        self.1()
     }
 }
 
@@ -107,13 +113,17 @@ fn folder() -> PathBuf {
 }
 
 fn host(root: &Path, model: Option<FakeModel>) -> Sessions {
+    host_with(root, model, offers)
+}
+
+fn host_with(root: &Path, model: Option<FakeModel>, profile: fn() -> Profile) -> Sessions {
     let ports = Ports {
         clock: Arc::new(SystemClock),
         diff: Arc::new(WholeFiles),
         watched: Arc::new(VisibleFiles::default()),
         hooks: Vec::new(),
     };
-    Sessions::new(root, Store::at(&root.join(".sessions")), Arc::new(Maker(model)), ports)
+    Sessions::new(root, Store::at(&root.join(".sessions")), Arc::new(Maker(model, profile)), ports)
 }
 
 fn model(script: Vec<Scripted>) -> FakeModel {
@@ -450,6 +460,114 @@ fn approve_always_lets_the_tool_run_for_the_rest_of_the_session() {
     s.prompt(&id, "r2", "再写", Delivery::Steer, Vec::new()).unwrap();
     let got = feed_until(&feed, turn_end);
     assert!(!got.iter().any(approval), "{got:?}");
+}
+
+/// The profile of an agent whose `write` asks each time, though the configuration lets it run in the `auto` mode.
+fn careful() -> Profile {
+    let write = || BTreeSet::from(["write".to_string()]);
+    Profile { auto_allow: write(), ask_each_time: write(), effort: Some(Effort::Medium), ..offers() }
+}
+
+/// Runs `prompt` until its call of `write` asks, and allows it as far as the session lets it.
+#[allow(clippy::panic, clippy::unwrap_used, reason = "a test helper: the panic is the test's report")]
+fn asks_and_allows(s: &Sessions, id: &str, request: &str) {
+    let (_, feed) = s.follow(id, None).unwrap();
+    s.prompt(id, request, "写", Delivery::Steer, Vec::new()).unwrap();
+    let got = feed_until(&feed, |e| approval(e) || turn_end(e));
+    let Some(SessionEvent::Approval { call, always, .. }) = got.last() else { panic!("it did not ask: {got:?}") };
+    assert!(!always, "a client may offer to allow this call only");
+    s.approve(id, *call, true, true).unwrap();
+    let got = feed_until(&feed, idle);
+    assert!(got.contains(&SessionEvent::Approved { call: *call, allow: true }), "the call itself is allowed");
+}
+
+#[test]
+fn a_tool_that_asks_each_time_is_never_allowed_for_longer() {
+    let root = folder();
+    let turn = || [Scripted::call_tool("w", "write", json!({})), Scripted::say("好")];
+    // a session of before the harness named the tool: the person allowed it for good
+    let s = host(&root, Some(model(turn().into())));
+    let id = s.open(Some(&root.join("书")), "旧").unwrap().info.id.0;
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "写", Delivery::Steer, Vec::new()).unwrap();
+    let asked = feed_until(&feed, approval);
+    let Some(SessionEvent::Approval { call, always, .. }) = asked.last() else { unreachable!() };
+    assert!(always);
+    s.approve(&id, *call, true, true).unwrap();
+    feed_until(&feed, idle);
+    drop(s);
+
+    let script = std::iter::repeat_with(turn).take(4).flatten().collect();
+    let s = host_with(&root, Some(model(script)), careful);
+    asks_and_allows(&s, &id, "r2");
+    asks_and_allows(&s, &id, "r3");
+    s.configure(&id, Settings { mode: Some(Mode::Auto), ..Settings::default() }).unwrap();
+    asks_and_allows(&s, &id, "r4");
+    let fork = s.fork(&id, None, "分支").unwrap();
+    assert_eq!(fork.forked.as_ref().map(|(from, _)| from), Some(&id));
+    asks_and_allows(&s, &fork.info.id.0, "r5");
+}
+
+#[test]
+fn a_session_opens_with_the_settings_picked_before_it() {
+    let root = folder();
+    let s = host_with(&root, Some(model(Vec::new())), careful);
+    let folder = root.join("书");
+    let picked = Settings { model: Some("fake-2".into()), effort: Some(Effort::High), mode: Some(Mode::Plan) };
+    let view = s.open_with(Some(&folder), "新", picked.clone()).unwrap();
+    assert_eq!(s.get(&view.info.id.0).unwrap().settings, picked);
+    let other = Settings { model: Some("other".into()), ..Settings::default() };
+    assert!(matches!(s.open_with(Some(&folder), "不", other), Err(SessionError::Invalid(_))));
+    assert_eq!(s.list(None, None).unwrap().len(), 1, "a refused session is not made");
+    let choices = s.workspace_choices(Some(&folder));
+    assert_eq!(choices, s.choices(&view.info.id.0).unwrap());
+    let defaults = Settings { model: Some("fake".into()), effort: Some(Effort::Medium), mode: Some(Mode::Ask) };
+    assert_eq!(choices.defaults, defaults);
+}
+
+#[test]
+fn an_archived_session_is_put_away_until_the_next_prompt() {
+    let (s, id, root, _) = session(Some(vec![Scripted::call_tool("w1", "write", json!({})), Scripted::say("好")]));
+    let folder = root.join("书");
+    s.archive(&id, true).unwrap();
+    assert_eq!(s.list(None, None).unwrap().len(), 0);
+    assert_ne!(s.workspace_session(&folder, "另一个").unwrap(), id, "the latest session is one of the list");
+    drop(s);
+    let s = host(&root, Some(model(vec![Scripted::call_tool("w1", "write", json!({})), Scripted::say("好")])));
+    let away = s.archived(None, Some(&folder)).unwrap();
+    assert_eq!(away.iter().map(|v| (v.info.id.0.as_str(), v.archived)).collect::<Vec<_>>(), [(id.as_str(), true)]);
+    s.archive(&id, false).unwrap();
+    assert_eq!(s.archived(None, None).unwrap().len(), 0);
+    s.archive(&id, true).unwrap();
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "写", Delivery::Steer, Vec::new()).unwrap();
+    assert!(!s.get(&id).unwrap().archived, "a prompt takes it back");
+    let asked = feed_until(&feed, approval);
+    let Some(SessionEvent::Approval { call, .. }) = asked.last() else { unreachable!() };
+    assert!(matches!(s.archive(&id, true), Err(SessionError::Busy(_))));
+    s.approve(&id, *call, true, false).unwrap();
+    feed_until(&feed, idle);
+    assert_eq!(s.archived(None, None).unwrap().len(), 0);
+}
+
+#[test]
+fn compactions_are_counted_and_an_older_journal_loads() {
+    let (s, id, root, _) = session(Some(Vec::new()));
+    drop(s);
+    let events = [
+        json!({ "type": "approval", "call": 1, "name": "write", "detail": "", "reason": null }),
+        json!({ "type": "compacted", "reason": "auto", "before": 9, "summary": null }),
+        json!({ "type": "compacted", "reason": "manual", "before": null, "summary": "前文" }),
+    ];
+    let lines: Vec<String> = events
+        .iter()
+        .enumerate()
+        .map(|(seq, event)| json!({ "kind": "event", "seq": seq, "at": "t", "event": event }).to_string())
+        .collect();
+    std::fs::write(root.join(".sessions").join(&id).join("journal.jsonl"), lines.join("\n") + "\n").unwrap();
+    let s = host(&root, Some(model(Vec::new())));
+    assert_eq!(s.usage(&id).unwrap().compacted, 2);
+    assert!(matches!(s.history(&id, 0, 1).unwrap()[0].event, SessionEvent::Approval { always: false, .. }));
 }
 
 #[test]

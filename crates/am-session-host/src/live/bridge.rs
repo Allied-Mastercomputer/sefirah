@@ -26,6 +26,7 @@ impl Approvals for Bridge {
             name: request.call.name.clone(),
             detail: request.summary.clone(),
             reason: None,
+            always: self.live.may_always(&request.call.name),
         });
         self.live.set_state(SessionState::Waiting, Some(Waiting::Approval));
         let decision = loop {
