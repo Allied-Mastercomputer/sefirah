@@ -194,6 +194,29 @@ pub struct UsageView {
     pub compacted: u32,
 }
 
+/// What a client that was away should know of a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionNews {
+    pub id: String,
+    pub title: String,
+    /// The workspace, relative to the host's root when inside it.
+    pub workspace: Option<String>,
+    /// Since when it waits, or when its last turn ended (RFC 3339, UTC).
+    pub at: String,
+    /// The person has read it, or ended the turn themselves.
+    pub settled: bool,
+    pub what: SessionNewsKind,
+}
+
+/// How a session stands for a client that was away.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionNewsKind {
+    /// It waits for the person.
+    Waits(Waiting),
+    /// Its last turn ended this way.
+    Ended(am_session_proto::TurnOutcome),
+}
+
 /// A change of a session the change feed reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionNotice {

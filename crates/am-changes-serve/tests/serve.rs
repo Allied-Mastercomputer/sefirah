@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::panic, reason = "a failed unwrap is the report")]
 
 use am_changes_api::ChangeParts;
-use am_changes_serve::{register, ChangeHost, OwnChange, Stamp};
+use am_changes_serve::{register, ChangeHost, OwnChange, OwnNews, Stamp};
 use am_host_util::{ProjectId, Registry};
 use am_remote::host::{Feed, Next, Router};
 use am_remote::{Catalog, ErrorCode, Timestamp, WireError};
@@ -39,8 +39,13 @@ struct NoteParts;
 
 impl ChangeParts for NoteParts {
     type Own = NoteChange;
+    type News = NoteChange;
 
     fn own() -> Option<NoteChange> {
+        Some(NoteChange { note: 1 })
+    }
+
+    fn news() -> Option<NoteChange> {
         Some(NoteChange { note: 1 })
     }
 }
@@ -92,6 +97,7 @@ struct Notes {
     everywhere: AtomicU64,
     garden: AtomicU64,
     note: AtomicU64,
+    news: Mutex<Vec<OwnNews<NoteChange>>>,
 }
 
 impl ChangeHost for Notes {
@@ -122,6 +128,10 @@ impl ChangeHost for Notes {
         moved.then(|| (Some(WorkspaceId("garden".into())), NoteChange { note })).into_iter().collect()
     }
 
+    fn news(&self, _: Option<&Timestamp>, _: Option<&WorkspaceId>) -> Vec<OwnNews<NoteChange>> {
+        self.news.lock().unwrap().clone()
+    }
+
     fn every(&self) -> Duration {
         Duration::from_millis(5)
     }
@@ -133,6 +143,7 @@ fn run(workspace: &str, id: &str, status: RunStatus) -> RunEntry<RunNothing> {
         title: format!("Write {id}"),
         status,
         started: Timestamp("2026-12-24T08:00:00Z".into()),
+        since: None,
         ended: None,
         tokens: Tokens::default(),
         cost_micros: None,
@@ -166,7 +177,14 @@ impl Notes {
             looks: AtomicUsize::new(0),
         };
         let zero = || AtomicU64::new(0);
-        Arc::new(Notes { runs, folder: folder(), everywhere: zero(), garden: zero(), note: zero() })
+        Arc::new(Notes {
+            runs,
+            folder: folder(),
+            everywhere: zero(),
+            garden: zero(),
+            note: zero(),
+            news: Mutex::default(),
+        })
     }
 
     /// Changes the runs, and the stamp with them.
@@ -351,6 +369,95 @@ fn a_look_that_fails_loses_nothing() {
     quiet(&feed);
 }
 
+fn news(router: &Router, params: Value) -> Value {
+    router.call("harness/changes/news", params).unwrap()
+}
+
+fn at(time: &str) -> Timestamp {
+    Timestamp(format!("2026-12-24T{time}Z"))
+}
+
+/// The runs of a list of news, by their ids.
+fn runs(list: &Value) -> Vec<&str> {
+    list.as_array().unwrap().iter().filter_map(|item| item["what"]["head"]["id"].as_str()).collect()
+}
+
+#[test]
+fn the_news_of_runs_is_what_waits_and_what_ended_since() {
+    let notes = Notes::new();
+    let waits = |workspace, id, since, kind| {
+        let mut entry = run(workspace, id, RunStatus::Waiting);
+        entry.head.since = Some(at(since));
+        entry.head.waits_for = Some(RunWait { kind, text: "Waits".into(), question: None, limit: None });
+        entry
+    };
+    let over = |id, status, ended| {
+        let mut entry = run("garden", id, status);
+        entry.head.ended = Some(at(ended));
+        entry
+    };
+    let mut taken_on = over("taken-on", RunStatus::Lost, "08:50:00");
+    taken_on.head.continued_by = Some(RunId("done".into()));
+    let mut found = vec![
+        waits("garden", "answer", "07:00:00", RunWaitKind::Answer),
+        waits("garden", "runner", "06:30:00", RunWaitKind::Runner),
+        waits("kitchen", "budget", "06:00:00", RunWaitKind::Budget),
+        over("earlier", RunStatus::Failed, "07:59:59"),
+        over("edge", RunStatus::Failed, "08:00:00.500"),
+        over("done", RunStatus::Done, "08:30:00"),
+        over("stopped", RunStatus::Stopped, "08:40:00"),
+        run("garden", "lost", RunStatus::Lost),
+        run("garden", "going", RunStatus::Running),
+        taken_on,
+    ];
+    notes.change(|entries| std::mem::swap(entries, &mut found));
+    let router = router(&notes);
+    let since = "2026-12-24T08:00:00Z";
+    let told = news(&router, json!({ "since": since }));
+    assert_eq!(runs(&told["waiting"]), ["budget", "answer"], "the longest wait first");
+    assert_eq!(runs(&told["happened"]), ["stopped", "done", "edge", "lost"], "the newest first");
+    let settled: Vec<&Value> = told["happened"].as_array().unwrap().iter().map(|item| &item["settled"]).collect();
+    assert_eq!(settled, [true, false, false, false], "a person stopped it");
+    assert_eq!((&told["happened"][3]["at"], &told["more"]), (&Value::Null, &json!(false)));
+
+    let cut = news(&router, json!({ "since": since, "limit": 1 }));
+    assert_eq!((runs(&cut["happened"]), &cut["more"]), (vec!["stopped"], &json!(true)));
+    assert_eq!(runs(&cut["waiting"]).len(), 2, "what waits is not cut");
+    let kitchen = news(&router, json!({ "since": since, "workspace": "kitchen" }));
+    assert_eq!((runs(&kitchen["waiting"]), runs(&kitchen["happened"])), (vec!["budget"], vec![]));
+    let first = news(&router, json!({}));
+    assert_eq!((runs(&first["waiting"]).len(), runs(&first["happened"]).len()), (2, 0));
+    let next = news(&router, json!({ "since": first["at"] }));
+    assert_eq!(runs(&next["happened"]), Vec::<&str>::new(), "nothing since the answer before");
+
+    for refused in [json!({ "workspace": "x" }), json!({ "since": "yesterday" })] {
+        let refused = router.call("harness/changes/news", refused).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::REQUEST_INVALID);
+    }
+}
+
+#[test]
+fn the_news_of_the_harness_stands_beside_and_outlives_runs_that_cannot_be_read() {
+    let notes = Notes::new();
+    let own = |note, time, waits| OwnNews {
+        at: Some(at(time)),
+        workspace: Some(WorkspaceId("garden".into())),
+        waits,
+        settled: note == 3,
+        news: NoteChange { note },
+    };
+    *notes.news.lock().unwrap() =
+        vec![own(1, "06:00:00", true), own(2, "07:00:00", false), own(3, "08:10:00", false), own(4, "08:20:00", false)];
+    notes.runs.broken.store(true, Ordering::SeqCst);
+    let told = news(&router(&notes), json!({ "since": "2026-12-24T08:00:00Z" }));
+    let own = |list: &Value| -> Vec<(u64, bool)> {
+        let items = list.as_array().unwrap().iter();
+        items.map(|i| (i["what"]["own"]["note"].as_u64().unwrap(), i["settled"].as_bool().unwrap())).collect()
+    };
+    assert_eq!(own(&told["waiting"]), [(1, false)]);
+    assert_eq!(own(&told["happened"]), [(4, false), (3, true)]);
+}
+
 /// No agent answers here.
 struct NoAgent;
 
@@ -403,6 +510,23 @@ fn a_session_is_told_from_its_start_to_its_end() {
     assert_eq!(next(&feed).0, row);
     sessions.rename(&id, "Tulips").unwrap();
     assert_eq!(next(&feed).0, row);
+    // its last turn, as a host that is off by now wrote it
+    let turn = [
+        json!({ "type": "prompt", "text": "Which roses?" }),
+        json!({ "type": "turn_end", "outcome": { "outcome": "done" } }),
+    ];
+    let line = |(seq, event)| json!({ "kind": "event", "seq": seq, "at": "2026-12-24T08:30:00Z", "event": event });
+    let lines: Vec<String> = turn.iter().enumerate().map(|turn| line(turn).to_string()).collect();
+    let away = sessions.open(Some(&root.join("garden")), "Away").unwrap().info.id.0;
+    std::fs::write(root.join(".sessions").join(&away).join("journal.jsonl"), lines.join("\n") + "\n").unwrap();
+    let told = news(&router, json!({ "since": "2026-12-24T08:00:00Z" }));
+    let what =
+        json!({ "type": "session", "session": away, "title": "Away", "waiting": null, "ended": { "outcome": "done" } });
+    let item = json!({ "at": "2026-12-24T08:30:00Z", "workspace": "garden", "settled": true, "what": what });
+    assert_eq!(told["happened"], json!([item]));
+    let elsewhere = news(&router, json!({ "since": "2026-12-24T08:00:00Z", "workspace": "kitchen" }));
+    assert_eq!(elsewhere["happened"], json!([]));
+    sessions.delete(&away).unwrap();
     sessions.delete(&id).unwrap();
     let gone = json!({ "type": "session_gone", "session": id, "workspace": "garden" });
     let start = Instant::now();

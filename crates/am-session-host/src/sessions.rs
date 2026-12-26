@@ -13,13 +13,15 @@ use am_session_tools::LocalTools;
 
 use super::digest::hex64;
 use super::files::FilesHook;
-use super::live::{announce, lock, notice, turns, view_of, Delivery, Live, Notices, Start};
+use super::live::{
+    announce, cut_short, lock, news_of, notice, open_turn, turns, view_of, Delivery, Live, Notices, Start,
+};
 use super::maker::{AgentMaker, Profile};
 use super::ports::{CallHook, Ports};
 use super::store::{self, rfc3339, Journal, Meta, Record, Store, StoreError};
 use super::views::{
-    Attached, Choices, Command, Effort, Entry, Feed, Mode, SessionNotice, SessionView, Settings, Snapshot, TurnUsage,
-    UsageView,
+    Attached, Choices, Command, Effort, Entry, Feed, Mode, SessionNews, SessionNewsKind, SessionNotice, SessionView,
+    Settings, Snapshot, TurnUsage, UsageView,
 };
 
 /// Why a session command failed.
@@ -46,6 +48,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "fork", about: "Copy this session up to here into a new one" },
     Command { name: "retry", about: "Go on from where a failed or stopped turn left off" },
     Command { name: "cancel", about: "Stop the turn in flight" },
+    Command { name: "compact", about: "Sum up the earlier conversation so that the model has room again" },
     Command { name: "model", about: "Pick the model and thinking effort" },
     Command { name: "mode", about: "Ask before writes, plan only, or write the allowed tools on its own" },
 ];
@@ -226,6 +229,45 @@ impl Sessions {
         loaded.records.iter().any(|r| match r {
             Record::Event { event: SessionEvent::Prompt { text }, .. } => text.to_lowercase().contains(&q),
             _ => false,
+        })
+    }
+
+    /// What a client that was away should know: each session that waits for the person now, and each whose last turn
+    /// ended at `since` (RFC 3339, UTC) or later; without `since`, those that wait alone. A turn the host stopped in the
+    /// middle of counts as ended with its last event. Archived sessions are left out, and none is started or changed.
+    #[must_use]
+    pub fn news(&self, since: Option<&str>) -> Vec<SessionNews> {
+        let live = lock(&self.shared.live).clone();
+        let recent = |at: &str| since.is_some_and(|since| moment(at) >= moment(since));
+        self.shared
+            .store
+            .metas()
+            .iter()
+            .filter(|m| !m.archived)
+            .filter_map(|m| match live.get(&m.id) {
+                Some(l) => l.news(),
+                None => self.shared.store.written(&m.id).filter(|at| recent(at)).and_then(|_| self.cold_news(m)),
+            })
+            .filter(|news| matches!(news.what, SessionNewsKind::Waits(_)) || recent(&news.at))
+            .collect()
+    }
+
+    /// The news of a session no one here has started, from its journal.
+    fn cold_news(&self, meta: &Meta) -> Option<SessionNews> {
+        let store = &self.shared.store;
+        let entries = store::load(&store.journal_path(&meta.id), false)
+            .inspect_err(|e| tracing::warn!(session = %meta.id, "no news of it: {e}"))
+            .ok()?
+            .entries();
+        if open_turn(entries.iter().rev().map(|e| &e.event)) {
+            // with the lock held, another process runs the turn
+            store.lock(&meta.id).ok()??;
+            let news = news_of(meta, entries.last()?.at.clone(), SessionNewsKind::Ended(cut_short()));
+            return Some(SessionNews { settled: false, ..news });
+        }
+        entries.into_iter().rev().find_map(|e| match e.event {
+            SessionEvent::TurnEnd { outcome } => Some(news_of(meta, e.at, SessionNewsKind::Ended(outcome))),
+            _ => None,
         })
     }
 
@@ -601,14 +643,11 @@ impl Sessions {
             (Some(at), _) => return Err(SessionError::Invalid(format!("the session has no event {at}"))),
         };
         let mut kept = store::cut(records, at);
-        let open = kept.iter().rev().find_map(|r| match r {
-            Record::Event { event: SessionEvent::State { state }, .. } => {
-                Some(matches!(state, SessionState::Running | SessionState::Waiting))
-            }
-            Record::Event { event: SessionEvent::TurnEnd { .. }, .. } => Some(false),
+        let events = kept.iter().rev().filter_map(|r| match r {
+            Record::Event { event, .. } => Some(event),
             _ => None,
         });
-        if open == Some(true) {
+        if open_turn(events) {
             let now = self.now();
             for event in [
                 SessionEvent::TurnEnd { outcome: TurnOutcome::Cancelled },
@@ -680,6 +719,11 @@ fn offered(profile: &Profile, settings: &Settings) -> Result<(), SessionError> {
         }
         _ => Ok(()),
     }
+}
+
+/// A moment to the second, so that one written with fractions compares with one without.
+fn moment(at: &str) -> &str {
+    at.get(..19).unwrap_or(at)
 }
 
 fn last_seq(records: &[Record]) -> Option<u64> {

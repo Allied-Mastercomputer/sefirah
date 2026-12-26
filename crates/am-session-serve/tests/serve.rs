@@ -262,6 +262,38 @@ fn a_followed_prompt_shows_its_turn_and_its_history() {
 }
 
 #[test]
+fn a_session_is_compacted_at_the_persons_word() {
+    let r = router(vec![Scripted::say("hello there"), Scripted::say("they said hello"), Scripted::Hang]);
+    let id = open(&r, "long");
+    let compact = |request: &str, session: &str| {
+        r.call("harness/session/compact", json!({ "request_id": request, "session": session }))
+    };
+    let prompt = |request: &str| {
+        let args = json!({ "request_id": request, "session": id, "text": "hi", "when": "steer", "attachments": [] });
+        call(&r, "harness/session/prompt", args)
+    };
+    let idle = |item: &Value| item["event"] == json!({ "type": "state", "state": "idle" });
+    let follow = r.open("harness/session/follow", json!({ "session": id })).unwrap();
+    until(&follow.items, |_| true);
+    compact("c1", &id).unwrap();
+    let told = until(&follow.items, idle);
+    assert!(told.iter().any(|item| item["event"]["type"] == "notice"), "nothing to compact is told: {told:?}");
+    prompt("p1");
+    until(&follow.items, idle);
+    compact("c2", &id).unwrap();
+    let told = until(&follow.items, idle);
+    assert!(told.iter().any(|item| item["event"]["reason"] == "manual"), "{told:?}");
+    assert_eq!(call(&r, "harness/session/usage", json!({ "session": id }))["compacted"], 1);
+
+    prompt("p2");
+    until(&follow.items, |item| item["event"] == json!({ "type": "state", "state": "running" }));
+    assert_eq!(compact("c3", &id).unwrap_err().code.as_str(), "session/busy");
+    assert_eq!(compact("c4", "s-none").unwrap_err().code.as_str(), "session/not-found");
+    call(&r, "harness/session/cancel", json!({ "request_id": "x1", "session": id }));
+    until(&follow.items, is_turn_end);
+}
+
+#[test]
 fn a_queued_prompt_keeps_its_attachment_and_can_be_edited_and_removed() {
     let r = router(vec![Scripted::Hang]);
     let id = open(&r, "busy");

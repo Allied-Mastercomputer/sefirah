@@ -1,23 +1,24 @@
-//! Serves the changes of a small harness, to try the stream and the pages that follow it: `cargo run -p am-changes-serve
+//! Serves the changes and the news of a small harness, to try them and the pages that show them: `cargo run -p am-changes-serve
 //! --example changes -- <folder> [address] [assets]`. Its one run takes a step every three seconds and starts anew when it
 //! is done. Everything else changes from outside: edit `<folder>/settings.toml` or `<folder>/garden.toml` for the settings,
 //! `<folder>/projects.toml` for the projects, `<folder>/note.md` for the harness's own. The folder holds the server's key.
 
 use am_changes_api::ChangeParts;
-use am_changes_serve::{ChangeHost, OwnChange, Stamp};
+use am_changes_serve::{ChangeHost, OwnChange, OwnNews, Stamp};
 use am_host_util::Registry;
 use am_remote::{host::Router, Catalog, ErrorCode, Timestamp, WireError};
 use am_remote_server::{register, Config, Server};
 use am_run_api::{Plain, RunEntry, RunHead, RunId, RunNothing, RunStatus, View};
 use am_run_serve::{Resume, RunHost};
 use am_session_api::WorkspaceId;
+use am_session_host::store::rfc3339;
 use am_session_proto::Tokens;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 use ts_rs::TS;
 
 /// How many steps a run has.
@@ -34,13 +35,29 @@ enum NoteChange {
     },
 }
 
+/// News of what only this harness has.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum NoteNews {
+    /// The note was written while the client was away.
+    Written {
+        /// Its file.
+        file: String,
+    },
+}
+
 struct NoteParts;
 
 impl ChangeParts for NoteParts {
     type Own = NoteChange;
+    type News = NoteNews;
 
     fn own() -> Option<NoteChange> {
         Some(NoteChange::Note { file: "note.md".into() })
+    }
+
+    fn news() -> Option<NoteNews> {
+        Some(NoteNews::Written { file: "note.md".into() })
     }
 }
 
@@ -75,6 +92,7 @@ impl RunHost for NoteRuns {
             title: format!("Write {STEPS} notes"),
             status: if done { RunStatus::Done } else { RunStatus::Running },
             started: moment(run * (STEPS + 1)),
+            since: done.then(|| moment(steps + STEPS + 1)),
             ended: done.then(|| moment(steps + STEPS + 1)),
             tokens: Tokens::default(),
             cost_micros: None,
@@ -132,6 +150,17 @@ impl ChangeHost for Notes {
         let moved = *seen != now;
         *seen = now;
         moved.then(|| (Some(garden()), NoteChange::Note { file: file.into() })).into_iter().collect()
+    }
+
+    fn news(&self, _: Option<&Timestamp>, _: Option<&WorkspaceId>) -> Vec<OwnNews<NoteNews>> {
+        let file = "note.md";
+        let written = std::fs::metadata(self.folder.join(file)).and_then(|file| file.modified()).ok();
+        let at = written.and_then(|at| at.duration_since(UNIX_EPOCH).ok()).map(|at| at.as_secs());
+        let at = at.and_then(|at| i64::try_from(at).ok()).map(|at| Timestamp(rfc3339(at)));
+        let news = NoteNews::Written { file: file.into() };
+        at.map(|at| OwnNews { at: Some(at), workspace: Some(garden()), waits: false, settled: false, news })
+            .into_iter()
+            .collect()
     }
 }
 

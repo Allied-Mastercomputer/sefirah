@@ -22,7 +22,9 @@ use super::map::Ids;
 use super::ports::Clock;
 use super::sessions::SessionError;
 use super::store::{rfc3339, Journal, Lock, Meta, Record, Store};
-use super::views::{Attached, Entry, Feed, Mode, Queued, SessionNotice, SessionView, Snapshot, Waiting};
+use super::views::{
+    Attached, Entry, Feed, Mode, Queued, SessionNews, SessionNewsKind, SessionNotice, SessionView, Snapshot, Waiting,
+};
 use am_agent_loop::Inbox;
 use am_backend_proto::{Cancel, Message};
 use am_session_proto::{
@@ -352,6 +354,24 @@ impl Live {
         view_of(&t.meta, t.state, t.waiting, t.log.last().map(|e| e.at.clone()))
     }
 
+    /// What a client that was away should know of the session: that it waits, or how its last turn ended. None while a
+    /// turn runs and before the first.
+    pub(crate) fn news(&self) -> Option<SessionNews> {
+        let t = lock(&self.told);
+        if t.waiting.is_none() && t.busy {
+            return None;
+        }
+        let (at, what) = t.log.iter().rev().find_map(|e| match (&e.event, t.waiting) {
+            (SessionEvent::Approval { .. }, Some(Waiting::Approval))
+            | (SessionEvent::Question { .. }, Some(Waiting::Question)) => {
+                Some((e.at.clone(), SessionNewsKind::Waits(t.waiting?)))
+            }
+            (SessionEvent::TurnEnd { outcome }, None) => Some((e.at.clone(), SessionNewsKind::Ended(outcome.clone()))),
+            _ => None,
+        })?;
+        Some(news_of(&t.meta, at, what))
+    }
+
     pub(crate) fn meta(&self) -> Meta {
         lock(&self.told).meta.clone()
     }
@@ -462,15 +482,9 @@ impl Live {
     /// Repair a journal that ends inside a turn (the host stopped during it): the turn is told as failed.
     pub(crate) fn repair(&self) {
         let mut t = lock(&self.told);
-        let open = t.log.iter().rev().find_map(|e| match &e.event {
-            SessionEvent::State { state } => Some(matches!(state, SessionState::Running | SessionState::Waiting)),
-            SessionEvent::TurnEnd { .. } => Some(false),
-            _ => None,
-        });
-        if open == Some(true) {
+        if open_turn(t.log.iter().rev().map(|e| &e.event)) {
             self.tell_in(&mut t, SessionEvent::Notice { level: Level::Warn, text: STOPPED.into() });
-            let reason = "the session host stopped".to_string();
-            self.tell_in(&mut t, SessionEvent::TurnEnd { outcome: TurnOutcome::Failed { reason } });
+            self.tell_in(&mut t, SessionEvent::TurnEnd { outcome: cut_short() });
             self.tell_in(&mut t, SessionEvent::State { state: SessionState::Idle });
         }
         t.state = SessionState::Idle;
@@ -761,6 +775,32 @@ pub(crate) fn with_attached(text: &str, attached: &[Attached]) -> String {
         let _ = write!(out, "\n\n<attached label=\"{}\">\n{}\n</attached>", a.label, a.text);
     }
     out
+}
+
+/// How a turn ended that the host stopped in the middle of.
+pub(crate) fn cut_short() -> TurnOutcome {
+    TurnOutcome::Failed { reason: "the session host stopped".into() }
+}
+
+/// Whether `events`, the newest first, end inside a turn.
+pub(crate) fn open_turn<'a>(events: impl Iterator<Item = &'a SessionEvent>) -> bool {
+    let mut events = events;
+    let last = events.find_map(|event| match event {
+        SessionEvent::State { state } => Some(matches!(state, SessionState::Running | SessionState::Waiting)),
+        SessionEvent::TurnEnd { .. } => Some(false),
+        _ => None,
+    });
+    last == Some(true)
+}
+
+/// The news of the session of `meta`.
+pub(crate) fn news_of(meta: &Meta, at: String, what: SessionNewsKind) -> SessionNews {
+    let settled = match &what {
+        SessionNewsKind::Waits(_) => false,
+        SessionNewsKind::Ended(outcome) => *outcome == TurnOutcome::Cancelled || !meta.unread(),
+    };
+    let (id, title, workspace) = (meta.id.clone(), meta.title.clone(), meta.workspace.clone());
+    SessionNews { id, title, workspace, at, settled, what }
 }
 
 /// A session as the list shows it, from its meta and live state; `last` is the time of its last event.

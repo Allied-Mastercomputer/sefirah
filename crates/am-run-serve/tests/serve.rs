@@ -33,6 +33,7 @@ fn run(workspace: &str, id: &str, started: &str, status: RunStatus) -> View<Plai
         title: format!("Write {id}"),
         status,
         started: Timestamp(format!("2026-12-24T{started}:00Z")),
+        since: None,
         ended: None,
         tokens: Tokens::default(),
         cost_micros: None,

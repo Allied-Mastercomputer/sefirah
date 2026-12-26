@@ -10,11 +10,11 @@ use crate::{map, Served};
 use am_remote::host::{Feed, Router, Uplinks};
 use am_remote::{Accepted, Cursor, ErrorCode, NoUplink, Page, PageRequest, RequestId, WireError};
 use am_session_api::{
-    Answer, ApprovalScope, Approve, Archive, Attachment, Cancel, Choices, Commands, Configure, Delete, Follow, Fork,
-    History, List, Mark, Open, Pin, Prompt, QueueEdit, QueueMove, QueueRemove, QueueSend, Rename, Retry, Revert,
+    Answer, ApprovalScope, Approve, Archive, Attachment, Cancel, Choices, Commands, Compact, Configure, Delete, Follow,
+    Fork, History, List, Mark, Open, Pin, Prompt, QueueEdit, QueueMove, QueueRemove, QueueSend, Rename, Retry, Revert,
     SessionAnswerParams, SessionApproveParams, SessionArchiveParams, SessionCancelParams, SessionChoices,
-    SessionChoicesParams, SessionCommandsParams, SessionConfigureParams, SessionDeleteParams, SessionEntry,
-    SessionErrorCode, SessionFollowItem, SessionFollowParams, SessionForkParams, SessionHistoryParams,
+    SessionChoicesParams, SessionCommandsParams, SessionCompactParams, SessionConfigureParams, SessionDeleteParams,
+    SessionEntry, SessionErrorCode, SessionFollowItem, SessionFollowParams, SessionForkParams, SessionHistoryParams,
     SessionListParams, SessionMarkParams, SessionOpenParams, SessionPinParams, SessionPromptParams,
     SessionQueueEditParams, SessionQueueMoveParams, SessionQueueRemoveParams, SessionQueueSendParams,
     SessionRenameParams, SessionRetryParams, SessionRevertParams, SessionRow, SessionSettings, SessionUsage,
@@ -51,6 +51,7 @@ pub(crate) fn register(router: Router, served: &Arc<Served>) -> Router {
         .on::<Revert>(with(served, revert))
         .on::<Prompt>(with(served, prompt))
         .on::<Retry>(with(served, retry))
+        .on::<Compact>(with(served, compact))
         .on::<Answer>(with(served, answer))
         .on::<Approve>(with(served, approve))
         .on::<Cancel>(with(served, cancel))
@@ -137,6 +138,10 @@ fn prompt(s: &Served, p: SessionPromptParams) -> Result<Accepted, WireError> {
 
 fn retry(s: &Served, p: SessionRetryParams) -> Result<Accepted, WireError> {
     done(s.sessions.retry(&p.session.0, &p.request_id.0), p.request_id)
+}
+
+fn compact(s: &Served, p: SessionCompactParams) -> Result<Accepted, WireError> {
+    done(s.sessions.compact(&p.session.0, &p.request_id.0), p.request_id)
 }
 
 fn answer(s: &Served, p: SessionAnswerParams) -> Result<Accepted, WireError> {

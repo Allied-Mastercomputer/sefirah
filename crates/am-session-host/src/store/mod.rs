@@ -111,6 +111,13 @@ impl Store {
         out
     }
 
+    /// When session `id`'s journal was last written (RFC 3339); none when that cannot be told.
+    pub(crate) fn written(&self, id: &str) -> Option<String> {
+        let at = std::fs::metadata(self.journal_path(id)).and_then(|m| m.modified()).ok()?;
+        let secs = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+        i64::try_from(secs).ok().map(rfc3339)
+    }
+
     /// Remove session `id`'s folder.
     ///
     /// # Errors

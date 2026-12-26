@@ -117,6 +117,7 @@ impl Held {
             title: format!("Write {} notes", UNITS.len()),
             status: self.status,
             started: moment(0),
+            since: Some(moment(self.done)),
             ended: self.status.ended().then(|| moment(self.done)),
             tokens: Tokens::default(),
             cost_micros: Some(self.used()),

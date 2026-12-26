@@ -12,7 +12,7 @@ use am_agent_loop::{Compaction, Gate, LoopConfig, ToolHost, ToolInfo, ToolOutput
 use am_backend_proto::{Cancel, Message, Section, ToolCall, ToolSpec, Usage};
 use am_backend_testkit::{FakeModel, Scripted};
 use am_session_host::store::{Record, Store};
-use am_session_host::views::{Effort, Feed, Mode, Settings};
+use am_session_host::views::{Effort, Feed, Mode, SessionNewsKind, Settings, Waiting};
 use am_session_host::{
     AgentError, AgentMaker, Delivery, Link, Parts, Ports, Pricing, Profile, SessionError, Sessions, SystemClock,
     VisibleFiles, Way, WholeFiles,
@@ -223,7 +223,7 @@ fn a_rejected_call_is_denied_and_the_turn_goes_on() {
     let Some(SessionEvent::Approval { call, detail, .. }) = asked.last() else { unreachable!() };
     assert_eq!(detail, "write text/001.md");
     feed_until(&feed, |e| *e == SessionEvent::State { state: SessionState::Waiting });
-    assert_eq!(s.get(&id).unwrap().waiting, Some(am_session_host::views::Waiting::Approval));
+    assert_eq!(s.get(&id).unwrap().waiting, Some(Waiting::Approval));
     s.approve(&id, *call, false, false).unwrap();
     let got = feed_until(&feed, turn_end);
     assert!(got.contains(&SessionEvent::Approved { call: *call, allow: false }));
@@ -777,6 +777,62 @@ fn a_full_context_is_compacted_and_a_restarted_host_goes_on_from_the_summary() {
     let Message::User { text } = &sent[0] else { panic!("{sent:?}") };
     assert!(text.starts_with(COMPACTED_PREAMBLE) && text.contains("要点"), "{text}");
     assert_eq!(users(&sent[1..]), ["第二问", "第三问"], "the newest message stayed, the rest is the summary");
+}
+
+/// Long before any of these tests.
+const LONG_AGO: &str = "2000-01-01T00:00:00Z";
+
+#[test]
+fn a_session_is_news_once_while_it_waits_or_since_its_last_turn_ended() {
+    let (s, id, root, _) =
+        session(Some(vec![Scripted::call_tool("w1", "write", json!({})), Scripted::say("一"), Scripted::say("二")]));
+    assert_eq!(s.news(Some(LONG_AGO)).len(), 0, "nothing was said yet");
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "写", Delivery::Steer, Vec::new()).unwrap();
+    let asked = feed_until(&feed, |e| *e == SessionEvent::State { state: SessionState::Waiting });
+    let call = asked.iter().find_map(|e| if let SessionEvent::Approval { call, .. } = e { Some(*call) } else { None });
+    let waits = s.news(None);
+    assert_eq!(waits.iter().map(|n| &n.what).collect::<Vec<_>>(), [&SessionNewsKind::Waits(Waiting::Approval)]);
+    assert_eq!((waits[0].id.as_str(), waits[0].title.as_str(), waits[0].settled), (id.as_str(), "火影同人", false));
+    s.approve(&id, call.unwrap(), true, false).unwrap();
+    feed_until(&feed, idle);
+    s.prompt(&id, "r2", "再说", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, idle);
+
+    assert_eq!(s.news(None).len(), 0, "it waits for nothing");
+    assert_eq!(s.news(Some("2999-01-01T00:00:00Z")).len(), 0);
+    let ended = s.news(Some(LONG_AGO));
+    assert_eq!(ended.len(), 1, "two turns, one piece of news");
+    assert_eq!((&ended[0].what, ended[0].settled), (&SessionNewsKind::Ended(TurnOutcome::Done), false));
+    drop(feed);
+    drop(s);
+    let s = host(&root, Some(model(Vec::new())));
+    assert_eq!(s.news(Some(LONG_AGO)), ended, "told from the journal by a host that did not run it");
+    s.mark(&id, false).unwrap();
+    assert!(s.news(Some(LONG_AGO))[0].settled, "read on another client");
+    s.archive(&id, true).unwrap();
+    assert_eq!(s.news(Some(LONG_AGO)).len(), 0);
+}
+
+#[test]
+fn a_turn_the_host_stopped_in_is_news_and_its_journal_stays_as_it_is() {
+    let (s, id, root, _) = session(Some(Vec::new()));
+    drop(s);
+    let events = [json!({ "type": "prompt", "text": "写" }), json!({ "type": "state", "state": "running" })];
+    let lines: Vec<String> = events
+        .iter()
+        .enumerate()
+        .map(|(seq, e)| json!({ "kind": "event", "seq": seq, "at": "2026-12-24T08:00:01Z", "event": e }).to_string())
+        .collect();
+    let journal = root.join(".sessions").join(&id).join("journal.jsonl");
+    std::fs::write(&journal, lines.join("\n") + "\n").unwrap();
+    let before = std::fs::read(&journal).unwrap();
+    let s = host(&root, Some(model(Vec::new())));
+    let news = s.news(Some("2026-12-24T08:00:00Z"));
+    assert_eq!((news.len(), news[0].at.as_str(), news[0].settled), (1, "2026-12-24T08:00:01Z", false));
+    assert!(matches!(&news[0].what, SessionNewsKind::Ended(TurnOutcome::Failed { .. })), "{news:?}");
+    assert_eq!(s.news(Some("2026-12-24T08:00:02Z")).len(), 0);
+    assert_eq!(std::fs::read(&journal).unwrap(), before);
 }
 
 #[test]
