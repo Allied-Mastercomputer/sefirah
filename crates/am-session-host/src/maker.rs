@@ -102,6 +102,9 @@ pub struct Profile {
     /// Tools whose calls that ask do so each time: neither `auto_allow` nor an "always" of the person's lets them run
     /// unasked. For what is hard to take back or costs money.
     pub ask_each_time: BTreeSet<String>,
+    /// The most characters of a tool result the model gets in the call; a longer one is kept whole when the maker
+    /// offers [`crate::READ_RESULT`] (`None`: [`crate::RESULT_LIMIT`]).
+    pub result_limit: Option<usize>,
     /// The price of a model call.
     pub pricing: Arc<dyn Pricing>,
 }
@@ -114,6 +117,7 @@ impl Default for Profile {
             effort: None,
             auto_allow: BTreeSet::new(),
             ask_each_time: BTreeSet::new(),
+            result_limit: None,
             pricing: Arc::new(NoPrices),
         }
     }
@@ -127,6 +131,7 @@ impl std::fmt::Debug for Profile {
             .field("effort", &self.effort)
             .field("auto_allow", &self.auto_allow)
             .field("ask_each_time", &self.ask_each_time)
+            .field("result_limit", &self.result_limit)
             .finish_non_exhaustive()
     }
 }

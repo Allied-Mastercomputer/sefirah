@@ -629,6 +629,8 @@ impl Sessions {
         meta.read = meta.last_end;
         self.shared.store.create(&meta)?;
         store::rewrite(&self.shared.store.journal_path(&meta.id), &records)?;
+        let (from, to) = (self.shared.store.dir(id), self.shared.store.dir(&meta.id));
+        crate::results::copy_all(&from, &to).map_err(|e| StoreError::io(&to, e))?;
         self.announce(&meta, false);
         Ok(view_of(&meta, SessionState::Idle, None, None))
     }

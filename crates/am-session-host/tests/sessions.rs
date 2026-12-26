@@ -22,18 +22,19 @@ use am_session_proto::{
 };
 use serde_json::json;
 
-/// `status` reads; `write` asks first and writes `text/001.md`; `ask` is the session's question tool.
+/// `status` reads; `dump` reads and gives 2,000 lines; `write` asks first and writes `text/001.md`; `ask` and
+/// `read_result` are the session's tools.
 struct Tools {
     root: PathBuf,
 }
 
 impl ToolHost for Tools {
     fn tools(&self) -> Vec<ToolInfo> {
-        ["status", "write", "ask"]
+        ["status", "dump", "write", "ask", "read_result"]
             .iter()
             .map(|n| ToolInfo {
                 spec: ToolSpec { name: (*n).into(), description: String::new(), schema: json!({}) },
-                read_only: *n == "status",
+                read_only: *n == "status" || *n == "dump",
             })
             .collect()
     }
@@ -53,6 +54,9 @@ impl ToolHost for Tools {
             std::fs::create_dir_all(self.root.join("text")).unwrap();
             std::fs::write(self.root.join("text/001.md"), text).unwrap();
         }
+        if call.name == "dump" {
+            return ToolOutput::ok((1..=2_000).map(|n| format!("第{n}行\n")).collect::<String>());
+        }
         ToolOutput::ok(format!("{} ok", call.name))
     }
 }
@@ -71,7 +75,12 @@ struct Maker(Option<FakeModel>, fn() -> Profile);
 
 /// What the agents of most tests offer.
 fn offers() -> Profile {
-    Profile { models: vec!["fake".into(), "fake-2".into()], pricing: Arc::new(PerToken), ..Profile::default() }
+    Profile {
+        models: vec!["fake".into(), "fake-2".into()],
+        pricing: Arc::new(PerToken),
+        result_limit: Some(5_000),
+        ..Profile::default()
+    }
 }
 
 impl AgentMaker for Maker {
@@ -846,4 +855,25 @@ fn compaction_asked_for_between_turns_summarizes_the_conversation() {
     let got = feed_until(&feed, idle);
     assert!(got.iter().any(|e| matches!(e, SessionEvent::Compacted { .. })), "{got:?}");
     assert_eq!(m.requests()[1].messages.last(), Some(&Message::user(COMPACT_PROMPT)));
+}
+
+#[test]
+#[allow(clippy::panic, reason = "the panic is the test's report")]
+fn a_large_result_is_kept_whole_and_read_back_by_lines() {
+    let script = vec![
+        Scripted::call_tool("d1", "dump", json!({})),
+        Scripted::call_tool("r1", "read_result", json!({"id": "d1", "offset": 900, "limit": 2})),
+        Scripted::say("读完了"),
+    ];
+    let (s, id, _, m) = session(Some(script));
+    let m = m.unwrap();
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "看看", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, idle);
+    let requests = m.requests();
+    let Some(Message::ToolResult { text, .. }) = requests[1].messages.last() else { panic!("{:?}", requests[1]) };
+    assert!(text.chars().count() <= 5_000, "{}", text.chars().count());
+    assert!(text.starts_with("第1行\n") && text.contains("第2000行") && text.contains("kept as d1"), "{text}");
+    let Some(Message::ToolResult { text, .. }) = requests[2].messages.last() else { panic!("{:?}", requests[2]) };
+    assert!(text.starts_with("900\t第900行\n901\t第901行\n"), "{text}");
 }

@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::live::Live;
 use super::maker::Texts;
 use super::ports::{CallHook, SessionHandle};
+use super::results::{self, READ_RESULT};
 use super::views::Mode;
 
 /// The tool the agent asks the author with; its spec (and texts) are the maker's.
@@ -23,6 +24,8 @@ pub(crate) struct SessionTools {
     texts: Texts,
     hooks: Vec<Arc<dyn CallHook>>,
     reads: BTreeSet<String>,
+    /// The maker offers [`READ_RESULT`], so a result over the limit is kept whole.
+    keeps: bool,
 }
 
 impl SessionTools {
@@ -32,8 +35,25 @@ impl SessionTools {
         texts: Texts,
         hooks: Vec<Arc<dyn CallHook>>,
     ) -> SessionTools {
-        let reads = inner.tools().into_iter().filter(|t| t.read_only).map(|t| t.spec.name).collect();
-        SessionTools { inner, session: SessionHandle(live), texts, hooks, reads }
+        let offered = inner.tools();
+        let keeps = offered.iter().any(|t| t.spec.name == READ_RESULT);
+        let reads = offered.into_iter().filter(|t| t.read_only).map(|t| t.spec.name).collect();
+        SessionTools { inner, session: SessionHandle(live), texts, hooks, reads, keeps }
+    }
+
+    /// `out`, the result of `call`, as the model gets it: kept whole and shown by its head and tail when it is over
+    /// the limit; as it is when it cannot be kept.
+    fn bounded(&self, call: &ToolCall, out: ToolOutput) -> ToolOutput {
+        let live = &self.session.0;
+        let limit = live.profile.result_limit.unwrap_or(results::RESULT_LIMIT);
+        if !self.keeps || out.text.chars().count() <= limit {
+            return out;
+        }
+        if let Err(e) = results::keep(&live.folder(), &call.id, &out.text) {
+            tracing::warn!(session = %live.id, "a large result was not kept: {e}");
+            return out;
+        }
+        ToolOutput { text: results::preview(&out.text, &call.id, limit, &self.texts), ..out }
     }
 
     fn ask(&self, call: &ToolCall, cancel: &Cancel) -> ToolOutput {
@@ -61,7 +81,7 @@ impl ToolHost for SessionTools {
     }
 
     fn gate(&self, call: &ToolCall) -> Gate {
-        if call.name == ASK {
+        if call.name == ASK || call.name == READ_RESULT {
             return Gate::Run;
         }
         let gate = self.inner.gate(call);
@@ -80,14 +100,17 @@ impl ToolHost for SessionTools {
         if call.name == ASK {
             return self.ask(call, cancel);
         }
+        if call.name == READ_RESULT {
+            return results::read(&self.session.0.folder(), &call.input, &self.texts);
+        }
         if self.reads.contains(&call.name) {
-            return self.inner.run(call, cancel);
+            return self.bounded(call, self.inner.run(call, cancel));
         }
         let kept: Vec<_> = self.hooks.iter().map(|h| h.before(&self.session)).collect();
         let out = self.inner.run(call, cancel);
         for (hook, kept) in self.hooks.iter().zip(kept) {
             hook.after(&self.session, call, &out, kept);
         }
-        out
+        self.bounded(call, out)
     }
 }

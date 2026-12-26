@@ -15,6 +15,7 @@ pub mod maker;
 pub mod map;
 pub mod policy;
 pub mod ports;
+mod results;
 mod sessions;
 pub mod store;
 pub mod views;
@@ -29,4 +30,5 @@ pub use ports::{
     CallHook, Clock, Diff, Kept, NoPrices, Ports, Pricing, SessionHandle, SystemClock, VisibleFiles, Watched,
     WholeFiles,
 };
+pub use results::{READ_RESULT, RESULT_LIMIT};
 pub use sessions::{SessionError, Sessions};
