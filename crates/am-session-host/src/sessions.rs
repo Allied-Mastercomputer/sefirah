@@ -408,8 +408,7 @@ impl Sessions {
     /// # Errors
     /// No such session.
     pub fn commands(&self, id: &str) -> Result<Vec<Command>, SessionError> {
-        let meta = self.shared.store.meta(id).map_err(|_| SessionError::NotFound(id.to_string()))?;
-        let profile = self.shared.maker.profile(self.workspace_dir(meta.workspace.as_deref()).as_deref());
+        let profile = self.profile_of(id)?;
         let mut out: Vec<Command> = COMMANDS
             .iter()
             .map(|(name, about)| Command { name: (*name).to_string(), about: (*about).to_string() })
@@ -420,6 +419,30 @@ impl Sessions {
             }
         }
         Ok(out)
+    }
+
+    /// The person's memory as session `id`'s workspace keeps it, oldest first; empty when it keeps none.
+    ///
+    /// # Errors
+    /// No such session.
+    pub fn memory(&self, id: &str) -> Result<Vec<String>, SessionError> {
+        Ok(self.profile_of(id)?.memory.map_or_else(Vec::new, |f| crate::context::entries(&f)))
+    }
+
+    /// Delete entry `number` (from 1) of the person's memory as session `id`'s workspace keeps it; the entry, or
+    /// `None` when there is no such entry.
+    ///
+    /// # Errors
+    /// No such session, or the memory cannot be written.
+    pub fn forget(&self, id: &str, number: usize) -> Result<Option<String>, SessionError> {
+        let Some(file) = self.profile_of(id)?.memory else { return Ok(None) };
+        crate::context::remove(&file, number).map_err(|e| SessionError::Store(StoreError::io(&file, e)))
+    }
+
+    /// The profile of session `id`'s workspace.
+    fn profile_of(&self, id: &str) -> Result<Profile, SessionError> {
+        let meta = self.shared.store.meta(id).map_err(|_| SessionError::NotFound(id.to_string()))?;
+        Ok(self.shared.maker.profile(self.workspace_dir(meta.workspace.as_deref()).as_deref()))
     }
 
     /// Remove the session and its history; a running turn is cancelled first.

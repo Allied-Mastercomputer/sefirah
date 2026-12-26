@@ -8,12 +8,14 @@ use am_agent_loop::{Gate, ToolHost, ToolInfo, ToolOutput};
 use am_backend_proto::{Cancel, ToolCall};
 use serde_json::Value;
 
+use super::context::{self, FORGET, REMEMBER};
 use super::live::Live;
 use super::maker::Texts;
 use super::ports::{CallHook, SessionHandle};
 use super::results::{self, READ_RESULT};
 use super::skills::{self, Skill, SKILL};
 use super::views::Mode;
+use am_session_proto::{Level, SessionEvent};
 
 /// The tool the agent asks the author with; its spec (and texts) are the maker's.
 pub const ASK: &str = "ask";
@@ -43,6 +45,24 @@ impl SessionTools {
         let keeps = offered.iter().any(|t| t.spec.name == READ_RESULT);
         let reads = offered.into_iter().filter(|t| t.read_only).map(|t| t.spec.name).collect();
         SessionTools { inner, session: SessionHandle(live), texts, hooks, reads, keeps, skills }
+    }
+
+    /// Run `remember` or `forget` on the person's memory, and tell the person what changed.
+    fn memory(&self, call: &ToolCall) -> ToolOutput {
+        let live = &self.session.0;
+        let Some(file) = live.profile.memory.clone() else {
+            return ToolOutput::failed("There is no memory in this workspace.");
+        };
+        let (out, changed) = if call.name == REMEMBER {
+            context::remember(&file, &call.input, &self.texts)
+        } else {
+            context::forget(&file, &call.input, &self.texts)
+        };
+        if let Some(entry) = changed {
+            let verb = if call.name == REMEMBER { "Remembered" } else { "Forgot" };
+            live.tell(SessionEvent::Notice { level: Level::Info, text: format!("{verb}: {entry}") });
+        }
+        out
     }
 
     /// `out`, the result of `call`, as the model gets it: kept whole and shown by its head and tail when it is over
@@ -85,7 +105,7 @@ impl ToolHost for SessionTools {
     }
 
     fn gate(&self, call: &ToolCall) -> Gate {
-        if call.name == ASK || call.name == READ_RESULT || call.name == SKILL {
+        if [ASK, READ_RESULT, SKILL, REMEMBER, FORGET].contains(&call.name.as_str()) {
             return Gate::Run;
         }
         let gate = self.inner.gate(call);
@@ -109,6 +129,9 @@ impl ToolHost for SessionTools {
         }
         if call.name == SKILL {
             return skills::load(&self.skills, &call.input, &self.texts);
+        }
+        if call.name == REMEMBER || call.name == FORGET {
+            return self.memory(call);
         }
         if self.reads.contains(&call.name) {
             return self.bounded(call, self.inner.run(call, cancel));

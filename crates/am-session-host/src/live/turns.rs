@@ -9,17 +9,18 @@ use am_agent_claude_code::ClaudeAgent;
 use am_agent_loop::{
     compacted_message, Agent, CompactOutcome, Compaction, Conversation, LoopEvent, NoContext, PromptSource, TurnRunner,
 };
-use am_backend_proto::Message;
+use am_backend_proto::{Message, Section};
 use am_session_proto::{Level, SessionEvent, SessionState};
 
 use am_session_tools::LocalTools;
 
 use super::{lock, Bridge, Live, Work};
+use crate::context::{self, REMEMBER};
 use crate::maker::{cache_key, AgentError, AgentMaker, Link, Way};
 use crate::map::LoopMap;
 use crate::policy::SessionTools;
 use crate::ports::{CallHook, NoPrices, Pricing};
-use crate::skills::{self, Skill, WithCatalog, SKILL};
+use crate::skills::{self, Skill, WithSections, SKILL};
 use crate::views::Settings;
 
 /// The folder of a session a program runs its turns in, inside the session's own.
@@ -150,13 +151,24 @@ fn build(live: &Arc<Live>, shop: &Workshop, settings: &Settings) -> Result<Runne
     if let Some(effort) = settings.effort {
         config.thinking = Some(effort.thinking());
     }
-    let offers = parts.tools.tools().iter().any(|t| t.spec.name == SKILL);
+    let offered = parts.tools.tools();
+    let offers = |name: &str| offered.iter().any(|t| t.spec.name == name);
     let skills = Arc::new(skills::discover(&live.profile.skills));
-    let catalog = if offers { skills::catalog(&skills, &parts.texts) } else { None };
-    let prompt: Arc<dyn PromptSource> = match catalog {
-        Some(catalog) => Arc::new(WithCatalog { inner: parts.prompt, catalog }),
-        None => parts.prompt,
-    };
+    let profile = &live.profile;
+    let extra: Vec<Section> = [
+        context::instructions(&profile.instructions, context::INSTRUCTIONS_LIMIT, &parts.texts),
+        profile
+            .memory
+            .as_deref()
+            .filter(|_| offers(REMEMBER))
+            .and_then(|m| context::memory(m, context::MEMORY_LIMIT, &parts.texts)),
+        offers(SKILL).then(|| skills::catalog(&skills, &parts.texts)).flatten(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let prompt: Arc<dyn PromptSource> =
+        if extra.is_empty() { parts.prompt } else { Arc::new(WithSections { inner: parts.prompt, extra }) };
     let tools = SessionTools::new(parts.tools, Arc::clone(live), parts.texts, shop.hooks.clone(), Arc::clone(&skills));
     let approvals = Arc::new(Bridge { live: Arc::clone(live) });
     let context = parts.context.unwrap_or_else(|| Arc::new(NoContext));

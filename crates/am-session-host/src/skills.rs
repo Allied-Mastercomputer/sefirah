@@ -196,16 +196,16 @@ pub(crate) fn expand(skills: &[Skill], prompt: &str) -> Option<String> {
     Some(if args.is_empty() { block } else { format!("{block}\n\n{args}") })
 }
 
-/// A prompt with the skills catalog after the maker's sections.
-pub(crate) struct WithCatalog {
+/// A prompt with the session's own sections (instructions, memory, the skills catalog) after the maker's.
+pub(crate) struct WithSections {
     pub(crate) inner: Arc<dyn PromptSource>,
-    pub(crate) catalog: Section,
+    pub(crate) extra: Vec<Section>,
 }
 
-impl PromptSource for WithCatalog {
+impl PromptSource for WithSections {
     fn sections(&self) -> Vec<Section> {
         let mut sections = self.inner.sections();
-        sections.push(self.catalog.clone());
+        sections.extend(self.extra.iter().cloned());
         sections
     }
 }

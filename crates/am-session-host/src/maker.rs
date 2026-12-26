@@ -108,6 +108,11 @@ pub struct Profile {
     /// Folders that hold skill folders, the first winning a name found twice: offered as `/name` commands, and to
     /// the model when the tools offer [`crate::SKILL`].
     pub skills: Vec<PathBuf>,
+    /// Instruction files, the person's then the project's, broad to specific; those that exist go into the prompt.
+    pub instructions: Vec<PathBuf>,
+    /// The person's memory file, kept by the [`crate::REMEMBER`] and [`crate::FORGET`] tools when the maker offers
+    /// them, and shown in the prompt.
+    pub memory: Option<PathBuf>,
     /// The price of a model call.
     pub pricing: Arc<dyn Pricing>,
 }
@@ -122,6 +127,8 @@ impl Default for Profile {
             ask_each_time: BTreeSet::new(),
             result_limit: None,
             skills: Vec::new(),
+            instructions: Vec::new(),
+            memory: None,
             pricing: Arc::new(NoPrices),
         }
     }
@@ -137,6 +144,8 @@ impl std::fmt::Debug for Profile {
             .field("ask_each_time", &self.ask_each_time)
             .field("result_limit", &self.result_limit)
             .field("skills", &self.skills)
+            .field("instructions", &self.instructions)
+            .field("memory", &self.memory)
             .finish_non_exhaustive()
     }
 }

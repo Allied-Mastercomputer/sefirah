@@ -30,7 +30,7 @@ struct Tools {
 
 impl ToolHost for Tools {
     fn tools(&self) -> Vec<ToolInfo> {
-        ["status", "dump", "write", "ask", "read_result", "skill"]
+        ["status", "dump", "write", "ask", "read_result", "skill", "remember", "forget"]
             .iter()
             .map(|n| ToolInfo {
                 spec: ToolSpec { name: (*n).into(), description: String::new(), schema: json!({}) },
@@ -108,7 +108,12 @@ impl AgentMaker for Maker {
     }
 
     fn profile(&self, workspace: Option<&Path>) -> Profile {
-        Profile { skills: vec![root_skills(workspace)], ..self.1() }
+        Profile {
+            skills: vec![root_skills(workspace)],
+            instructions: workspace.map(|w| w.join("AGENTS.md")).into_iter().collect(),
+            memory: workspace.map(|w| w.join("memory.md")),
+            ..self.1()
+        }
     }
 }
 
@@ -939,4 +944,33 @@ fn a_skill_is_listed_loaded_by_the_model_and_invoked_by_the_person() {
         offered.iter().any(|c| c.name == "outline" && c.about == "Plan a volume before writing it."),
         "{offered:?}"
     );
+}
+
+#[test]
+fn what_the_agent_remembers_holds_in_the_next_session_and_the_person_can_delete_it() {
+    let root = folder();
+    std::fs::write(root.join("书/AGENTS.md"), "Chapters are 3,000 characters.").unwrap();
+    let script = vec![
+        Scripted::call_tool("m1", "remember", json!({"text": "The author likes short chapters."})),
+        Scripted::say("记住了"),
+        Scripted::say("好"),
+    ];
+    let m = model(script);
+    let s = host(&root, Some(m.clone()));
+    let first = s.open(Some(&root.join("书")), "一").unwrap().info.id.0;
+    let (_, feed) = s.follow(&first, None).unwrap();
+    s.prompt(&first, "r1", "记住我喜欢短章", Delivery::Steer, Vec::new()).unwrap();
+    let got = feed_until(&feed, idle);
+    let told = SessionEvent::Notice { level: Level::Info, text: "Remembered: The author likes short chapters.".into() };
+    assert!(got.contains(&told), "{got:?}");
+    let second = s.open(Some(&root.join("书")), "二").unwrap().info.id.0;
+    let (_, feed) = s.follow(&second, None).unwrap();
+    s.prompt(&second, "r2", "开始", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, idle);
+    let system: String = m.requests()[2].system.iter().map(|s| s.text.as_str()).collect();
+    assert!(system.contains("1. The author likes short chapters."), "{system}");
+    assert!(system.contains("Chapters are 3,000 characters."), "{system}");
+    assert_eq!(s.memory(&second).unwrap(), ["The author likes short chapters."]);
+    assert_eq!(s.forget(&second, 1).unwrap().as_deref(), Some("The author likes short chapters."));
+    assert_eq!(s.memory(&second).unwrap(), Vec::<String>::new());
 }
