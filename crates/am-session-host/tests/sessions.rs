@@ -55,7 +55,10 @@ impl ToolHost for Tools {
             std::fs::write(self.root.join("text/001.md"), text).unwrap();
         }
         if call.name == "dump" {
-            return ToolOutput::ok((1..=2_000).map(|n| format!("第{n}行\n")).collect::<String>());
+            return ToolOutput::ok((1..=2_000).fold(String::new(), |mut s, n| {
+                let _ = std::fmt::Write::write_fmt(&mut s, format_args!("第{n}行\n"));
+                s
+            }));
         }
         ToolOutput::ok(format!("{} ok", call.name))
     }
@@ -876,4 +879,21 @@ fn a_large_result_is_kept_whole_and_read_back_by_lines() {
     assert!(text.starts_with("第1行\n") && text.contains("第2000行") && text.contains("kept as d1"), "{text}");
     let Some(Message::ToolResult { text, .. }) = requests[2].messages.last() else { panic!("{:?}", requests[2]) };
     assert!(text.starts_with("900\t第900行\n901\t第901行\n"), "{text}");
+}
+
+#[test]
+fn a_failed_compaction_asked_for_is_told_as_failed_not_as_nothing_to_do() {
+    let down = Scripted::Fail(am_backend_proto::CallError::Status { code: 500, body: "down".into() });
+    let (s, id, _, _) = session(Some(vec![Scripted::say("回答"), down]));
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "问", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, idle);
+    s.compact(&id, "r2").unwrap();
+    let got = feed_until(&feed, idle);
+    assert!(got.iter().any(|e| matches!(e, SessionEvent::Compacting { .. })), "{got:?}");
+    assert!(
+        got.iter().any(|e| matches!(e, SessionEvent::CompactFailed { error, .. } if error.contains("down"))),
+        "{got:?}"
+    );
+    assert!(!got.iter().any(|e| matches!(e, SessionEvent::Notice { .. })), "{got:?}");
 }

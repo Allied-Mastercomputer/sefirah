@@ -61,6 +61,14 @@ impl LoopMap {
         self.ids.lock().unwrap_or_else(PoisonError::into_inner).of(id)
     }
 
+    /// The protocol's word for why a compaction ran.
+    fn reason_of(reason: am_agent_loop::CompactReason) -> CompactReason {
+        match reason {
+            am_agent_loop::CompactReason::Manual => CompactReason::Manual,
+            am_agent_loop::CompactReason::Auto => CompactReason::Auto,
+        }
+    }
+
     /// The usage event after a model call that spent `usage`, priced as the last model that answered.
     fn counted(&mut self, usage: Usage) -> SessionEvent {
         if let Some(c) = self.model.as_deref().and_then(|model| self.pricing.micros(model, &usage)) {
@@ -112,11 +120,12 @@ impl LoopMap {
                 vec![SessionEvent::ToolDone { call, outcome, text: cut(&text) }]
             }
             LoopEvent::Notice { text } => vec![SessionEvent::Notice { level: Level::Info, text }],
+            LoopEvent::Compacting { reason } => vec![SessionEvent::Compacting { reason: Self::reason_of(reason) }],
+            LoopEvent::CompactFailed { reason, error } => {
+                vec![SessionEvent::CompactFailed { reason: Self::reason_of(reason), error }]
+            }
             LoopEvent::Compacted { reason, before, summary, usage, .. } => {
-                let reason = match reason {
-                    am_agent_loop::CompactReason::Manual => CompactReason::Manual,
-                    am_agent_loop::CompactReason::Auto => CompactReason::Auto,
-                };
+                let reason = Self::reason_of(reason);
                 let mut out = vec![SessionEvent::Compacted { reason, before, summary }];
                 if usage.total() > 0 {
                     out.push(self.counted(usage));

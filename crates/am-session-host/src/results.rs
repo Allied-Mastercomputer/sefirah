@@ -126,7 +126,10 @@ mod tests {
     #[test]
     fn a_kept_result_is_previewed_within_the_limit_and_read_back_by_lines() {
         let dir = crate::store::tests::tempdir();
-        let text: String = (1..=500).map(|n| format!("line {n}\n")).collect();
+        let text = (1..=500).fold(String::new(), |mut s, n| {
+            let _ = writeln!(s, "line {n}");
+            s
+        });
         keep(&dir, "call/1", &text).unwrap();
         let shown = preview(&text, "call/1", 1_000, &texts());
         assert!(shown.chars().count() <= 1_000, "{}", shown.len());

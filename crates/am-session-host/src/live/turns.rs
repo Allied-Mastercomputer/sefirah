@@ -6,7 +6,9 @@ use std::sync::mpsc;
 use std::sync::Arc;
 
 use am_agent_claude_code::ClaudeAgent;
-use am_agent_loop::{compacted_message, Agent, Compaction, Conversation, LoopEvent, NoContext, TurnRunner};
+use am_agent_loop::{
+    compacted_message, Agent, CompactOutcome, Compaction, Conversation, LoopEvent, NoContext, TurnRunner,
+};
 use am_backend_proto::Message;
 use am_session_proto::{Level, SessionEvent, SessionState};
 
@@ -116,9 +118,13 @@ fn run(live: &Arc<Live>, agent: &mut Runner, work: &Work) {
             agent.turns.resume(&cancel, &mut sink);
         }
         Work::Compact => {
-            if !agent.turns.compact(&cancel, &mut sink) {
-                let text = "There was nothing to compact.".to_string();
-                live.tell(SessionEvent::Notice { level: Level::Info, text });
+            let text = match agent.turns.compact(&cancel, &mut sink) {
+                CompactOutcome::Nothing => Some("There was nothing to compact."),
+                CompactOutcome::Unsupported => Some("This way of running the agent cannot compact on request."),
+                CompactOutcome::Compacted | CompactOutcome::Failed | CompactOutcome::Cancelled => None,
+            };
+            if let Some(text) = text {
+                live.tell(SessionEvent::Notice { level: Level::Info, text: text.to_string() });
             }
         }
     }
