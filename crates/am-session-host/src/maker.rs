@@ -39,6 +39,9 @@ pub struct Parts {
     /// effort once the person picks one.
     pub config: LoopConfig,
     pub texts: Texts,
+    /// Folders that hold skill folders, the first winning a name found twice; used when the tools offer
+    /// [`crate::SKILL`].
+    pub skills: Vec<PathBuf>,
 }
 
 /// What runs a session's turns. The tools, prompt, approvals and history are the session's either way.

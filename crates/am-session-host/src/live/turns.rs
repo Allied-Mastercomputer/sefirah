@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use am_agent_claude_code::ClaudeAgent;
 use am_agent_loop::{
-    compacted_message, Agent, CompactOutcome, Compaction, Conversation, LoopEvent, NoContext, TurnRunner,
+    compacted_message, Agent, CompactOutcome, Compaction, Conversation, LoopEvent, NoContext, PromptSource, TurnRunner,
 };
 use am_backend_proto::Message;
 use am_session_proto::{Level, SessionEvent, SessionState};
@@ -19,6 +19,7 @@ use crate::maker::{cache_key, AgentError, AgentMaker, Link, Way};
 use crate::map::LoopMap;
 use crate::policy::SessionTools;
 use crate::ports::{CallHook, NoPrices, Pricing};
+use crate::skills::{self, Skill, WithCatalog, SKILL};
 use crate::views::Settings;
 
 /// The folder of a session a program runs its turns in, inside the session's own.
@@ -28,6 +29,8 @@ const PROGRAM: &str = "program";
 struct Runner {
     turns: Box<dyn TurnRunner>,
     pricing: Arc<dyn Pricing>,
+    /// The skills a prompt's `/name` loads.
+    skills: Arc<Vec<Skill>>,
 }
 
 /// What a session's runner is built from, besides its settings.
@@ -112,7 +115,8 @@ fn run(live: &Arc<Live>, agent: &mut Runner, work: &Work) {
     };
     match work {
         Work::Prompt(text) => {
-            agent.turns.run_turn(text, &cancel, &mut sink);
+            let text = skills::expand(&agent.skills, text).unwrap_or_else(|| text.clone());
+            agent.turns.run_turn(&text, &cancel, &mut sink);
         }
         Work::Resume => {
             agent.turns.resume(&cancel, &mut sink);
@@ -146,7 +150,13 @@ fn build(live: &Arc<Live>, shop: &Workshop, settings: &Settings) -> Result<Runne
     if let Some(effort) = settings.effort {
         config.thinking = Some(effort.thinking());
     }
-    let tools = SessionTools::new(parts.tools, Arc::clone(live), parts.texts, shop.hooks.clone());
+    let offers = parts.tools.tools().iter().any(|t| t.spec.name == SKILL);
+    let skills = Arc::new(if offers { skills::discover(&parts.skills) } else { Vec::new() });
+    let prompt: Arc<dyn PromptSource> = match skills::catalog(&skills, &parts.texts) {
+        Some(catalog) => Arc::new(WithCatalog { inner: parts.prompt, catalog }),
+        None => parts.prompt,
+    };
+    let tools = SessionTools::new(parts.tools, Arc::clone(live), parts.texts, shop.hooks.clone(), Arc::clone(&skills));
     let approvals = Arc::new(Bridge { live: Arc::clone(live) });
     let context = parts.context.unwrap_or_else(|| Arc::new(NoContext));
     Ok(match parts.way {
@@ -154,9 +164,9 @@ fn build(live: &Arc<Live>, shop: &Workshop, settings: &Settings) -> Result<Runne
             if config.compact.is_none() {
                 config.compact = live.profile.context_window.map(Compaction::for_window);
             }
-            let agent = Agent::new(model, Arc::new(tools), parts.prompt, config);
+            let agent = Agent::new(model, Arc::new(tools), prompt, config);
             let turns = Box::new(agent.with_approvals(approvals).with_context(context));
-            Runner { turns, pricing: Arc::clone(&live.profile.pricing) }
+            Runner { turns, pricing: Arc::clone(&live.profile.pricing), skills }
         }
         Way::Program(program) => {
             let settings = am_agent_claude_code::Settings {
@@ -168,10 +178,10 @@ fn build(live: &Arc<Live>, shop: &Workshop, settings: &Settings) -> Result<Runne
                 max_steps: config.max_steps,
                 folder: live.folder().join(PROGRAM),
             };
-            let agent = ClaudeAgent::new(settings, Arc::new(shop.tools.clone()), Arc::new(tools), parts.prompt);
+            let agent = ClaudeAgent::new(settings, Arc::new(shop.tools.clone()), Arc::new(tools), prompt);
             let agent = agent.with_programs(program.programs).with_approvals(approvals).with_context(context);
             // the person's plan pays, not a price per token
-            Runner { turns: Box::new(agent), pricing: Arc::new(NoPrices) }
+            Runner { turns: Box::new(agent), pricing: Arc::new(NoPrices), skills }
         }
     })
 }

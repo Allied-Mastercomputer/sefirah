@@ -18,6 +18,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+yaml-rust2.workspace = true
 
 [dev-dependencies]
 am-backend-testkit.workspace = true

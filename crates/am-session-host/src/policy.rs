@@ -12,6 +12,7 @@ use super::live::Live;
 use super::maker::Texts;
 use super::ports::{CallHook, SessionHandle};
 use super::results::{self, READ_RESULT};
+use super::skills::{self, Skill, SKILL};
 use super::views::Mode;
 
 /// The tool the agent asks the author with; its spec (and texts) are the maker's.
@@ -26,6 +27,8 @@ pub(crate) struct SessionTools {
     reads: BTreeSet<String>,
     /// The maker offers [`READ_RESULT`], so a result over the limit is kept whole.
     keeps: bool,
+    /// The skills the `skill` tool loads.
+    skills: Arc<Vec<Skill>>,
 }
 
 impl SessionTools {
@@ -34,11 +37,12 @@ impl SessionTools {
         live: Arc<Live>,
         texts: Texts,
         hooks: Vec<Arc<dyn CallHook>>,
+        skills: Arc<Vec<Skill>>,
     ) -> SessionTools {
         let offered = inner.tools();
         let keeps = offered.iter().any(|t| t.spec.name == READ_RESULT);
         let reads = offered.into_iter().filter(|t| t.read_only).map(|t| t.spec.name).collect();
-        SessionTools { inner, session: SessionHandle(live), texts, hooks, reads, keeps }
+        SessionTools { inner, session: SessionHandle(live), texts, hooks, reads, keeps, skills }
     }
 
     /// `out`, the result of `call`, as the model gets it: kept whole and shown by its head and tail when it is over
@@ -81,7 +85,7 @@ impl ToolHost for SessionTools {
     }
 
     fn gate(&self, call: &ToolCall) -> Gate {
-        if call.name == ASK || call.name == READ_RESULT {
+        if call.name == ASK || call.name == READ_RESULT || call.name == SKILL {
             return Gate::Run;
         }
         let gate = self.inner.gate(call);
@@ -102,6 +106,9 @@ impl ToolHost for SessionTools {
         }
         if call.name == READ_RESULT {
             return results::read(&self.session.0.folder(), &call.input, &self.texts);
+        }
+        if call.name == SKILL {
+            return skills::load(&self.skills, &call.input, &self.texts);
         }
         if self.reads.contains(&call.name) {
             return self.bounded(call, self.inner.run(call, cancel));

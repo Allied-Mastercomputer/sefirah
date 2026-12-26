@@ -17,6 +17,7 @@ pub mod policy;
 pub mod ports;
 mod results;
 mod sessions;
+mod skills;
 pub mod store;
 pub mod views;
 
@@ -32,3 +33,4 @@ pub use ports::{
 };
 pub use results::{READ_RESULT, RESULT_LIMIT};
 pub use sessions::{SessionError, Sessions};
+pub use skills::SKILL;

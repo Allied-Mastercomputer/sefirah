@@ -48,6 +48,7 @@ impl AgentMaker for Maker {
             context: None,
             config,
             texts: Arc::new(str::to_string),
+            skills: Vec::new(),
         })
     }
 

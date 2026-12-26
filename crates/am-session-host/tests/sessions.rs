@@ -30,7 +30,7 @@ struct Tools {
 
 impl ToolHost for Tools {
     fn tools(&self) -> Vec<ToolInfo> {
-        ["status", "dump", "write", "ask", "read_result"]
+        ["status", "dump", "write", "ask", "read_result", "skill"]
             .iter()
             .map(|n| ToolInfo {
                 spec: ToolSpec { name: (*n).into(), description: String::new(), schema: json!({}) },
@@ -104,6 +104,7 @@ impl AgentMaker for Maker {
             context: None,
             config,
             texts: Arc::new(str::to_string),
+            skills: vec![root_skills(workspace)],
         })
     }
 
@@ -896,4 +897,42 @@ fn a_failed_compaction_asked_for_is_told_as_failed_not_as_nothing_to_do() {
         "{got:?}"
     );
     assert!(!got.iter().any(|e| matches!(e, SessionEvent::Notice { .. })), "{got:?}");
+}
+
+/// Where the agents of these tests find skills: `skills/` in the workspace.
+fn root_skills(workspace: Option<&Path>) -> PathBuf {
+    workspace.map_or_else(PathBuf::new, |w| w.join("skills"))
+}
+
+#[test]
+#[allow(clippy::panic, reason = "the panic is the test's report")]
+fn a_skill_is_listed_loaded_by_the_model_and_invoked_by_the_person() {
+    let root = folder();
+    let dir = root.join("书/skills/outline");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: outline\ndescription: Plan a volume before writing it.\n---\nWrite the beats.\n",
+    )
+    .unwrap();
+    let script = vec![
+        Scripted::call_tool("s1", "skill", json!({"name": "outline"})),
+        Scripted::say("好"),
+        Scripted::say("再好"),
+    ];
+    let m = model(script);
+    let s = host(&root, Some(m.clone()));
+    let id = s.open(Some(&root.join("书")), "火影同人").unwrap().info.id.0;
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "列提纲", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, idle);
+    s.prompt(&id, "r2", "/outline 第三卷", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, idle);
+    let requests = m.requests();
+    let listed = requests[0].system.iter().any(|s| s.text.contains("- `outline`: Plan a volume before writing it."));
+    assert!(listed, "{:?}", requests[0].system);
+    let Some(Message::ToolResult { text, .. }) = requests[1].messages.last() else { panic!("{:?}", requests[1]) };
+    assert!(text.starts_with("<skill_content name=\"outline\">") && text.contains("Write the beats."), "{text}");
+    let Some(Message::User { text }) = requests[2].messages.last() else { panic!("{:?}", requests[2]) };
+    assert!(text.contains("Write the beats.") && text.ends_with("第三卷"), "{text}");
 }
