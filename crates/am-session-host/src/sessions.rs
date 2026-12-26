@@ -440,6 +440,18 @@ impl Sessions {
         live.retry()
     }
 
+    /// Compact the history of the idle session `id` now; a `request` id already seen does nothing.
+    ///
+    /// # Errors
+    /// No such session, it is busy or it has ended.
+    pub fn compact(&self, id: &str, request: &str) -> Result<(), SessionError> {
+        let live = self.ready(id)?;
+        if !Self::first(&live, request)? {
+            return Ok(());
+        }
+        live.compact()
+    }
+
     /// The started session `id` to run a turn in: opened again from its journal when a write to that failed and
     /// nothing runs, so what was not saved is gone from it too.
     fn ready(&self, id: &str) -> Result<Arc<Live>, SessionError> {
@@ -673,6 +685,6 @@ fn offered(profile: &Profile, settings: &Settings) -> Result<(), SessionError> {
 fn last_seq(records: &[Record]) -> Option<u64> {
     records.iter().rev().find_map(|r| match r {
         Record::Event { seq, .. } => Some(*seq),
-        Record::Message { .. } => None,
+        Record::Message { .. } | Record::Compacted { .. } => None,
     })
 }

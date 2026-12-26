@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::sync::Arc;
 
 use am_agent_claude_code::ClaudeAgent;
-use am_agent_loop::{Agent, Conversation, LoopEvent, NoContext, TurnRunner};
+use am_agent_loop::{compacted_message, Agent, Compaction, Conversation, LoopEvent, NoContext, TurnRunner};
 use am_backend_proto::Message;
 use am_session_proto::{Level, SessionEvent, SessionState};
 
@@ -95,6 +95,9 @@ fn run(live: &Arc<Live>, agent: &mut Runner, work: &Work) {
             LoopEvent::StepEnded { usage, .. } => {
                 live.sent(usage.input + usage.cache_read + usage.cache_write);
             }
+            LoopEvent::Compacted { summary: Some(summary), kept: Some(kept), .. } => {
+                live.compacted(compacted_message(summary), *kept);
+            }
             _ => {}
         }
         for event in map.event(e) {
@@ -106,9 +109,19 @@ fn run(live: &Arc<Live>, agent: &mut Runner, work: &Work) {
         }
     };
     match work {
-        Work::Prompt(text) => agent.turns.run_turn(text, &cancel, &mut sink),
-        Work::Resume => agent.turns.resume(&cancel, &mut sink),
-    };
+        Work::Prompt(text) => {
+            agent.turns.run_turn(text, &cancel, &mut sink);
+        }
+        Work::Resume => {
+            agent.turns.resume(&cancel, &mut sink);
+        }
+        Work::Compact => {
+            if !agent.turns.compact(&cancel, &mut sink) {
+                let text = "There was nothing to compact.".to_string();
+                live.tell(SessionEvent::Notice { level: Level::Info, text });
+            }
+        }
+    }
     if let Some(native) = agent.turns.native() {
         if let Err(e) = live.update(|meta| meta.native = Some(native)) {
             // the next turn then hands the history over instead
@@ -132,6 +145,9 @@ fn build(live: &Arc<Live>, shop: &Workshop, settings: &Settings) -> Result<Runne
     let context = parts.context.unwrap_or_else(|| Arc::new(NoContext));
     Ok(match parts.way {
         Way::Api(model) => {
+            if config.compact.is_none() {
+                config.compact = live.profile.context_window.map(Compaction::for_window);
+            }
             let agent = Agent::new(model, Arc::new(tools), parts.prompt, config);
             let turns = Box::new(agent.with_approvals(approvals).with_context(context));
             Runner { turns, pricing: Arc::clone(&live.profile.pricing) }

@@ -8,7 +8,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use am_agent_loop::{Gate, LoopConfig, ToolHost, ToolInfo, ToolOutput};
+use am_agent_loop::{Compaction, Gate, LoopConfig, ToolHost, ToolInfo, ToolOutput, COMPACTED_PREAMBLE, COMPACT_PROMPT};
 use am_backend_proto::{Cancel, Message, Section, ToolCall, ToolSpec, Usage};
 use am_backend_testkit::{FakeModel, Scripted};
 use am_session_host::store::{Record, Store};
@@ -83,6 +83,8 @@ impl AgentMaker for Maker {
         config.max_steps = 10;
         // what the route of the chat asks for
         config.thinking = Some(am_backend_proto::Effort::Low);
+        // compacted once a call holds 99,000 tokens, keeping only the newest message or so
+        config.compact = Some(Compaction { window: 100_000, free: 1_000, keep: 12 });
         Ok(Parts {
             way: Way::Api(Arc::new(model)),
             tools: Arc::new(Tools { root }),
@@ -732,4 +734,60 @@ fn sessions_list_pinned_first_and_can_be_renamed_and_deleted() {
     assert!(notices.try_iter().any(|n| n.id == a && n.gone));
     assert!(matches!(s.get(&a), Err(SessionError::NotFound(_))));
     assert_eq!(s.list(None, None).unwrap().len(), 1);
+}
+
+/// An answer whose call held `input` tokens.
+fn said(text: &str, input: u64) -> Scripted {
+    Scripted::Answer {
+        events: vec![am_backend_proto::Event::Text { text: text.into() }],
+        end: am_backend_proto::CallEnd {
+            reply: am_backend_proto::Reply { text: text.into(), calls: Vec::new() },
+            stop: am_backend_proto::Stop::EndTurn,
+            usage: Usage { input, output: 5, ..Usage::default() },
+            model: "fake".into(),
+            provider: None,
+        },
+    }
+}
+
+#[test]
+#[allow(clippy::panic, reason = "the panic is the test's report")]
+fn a_full_context_is_compacted_and_a_restarted_host_goes_on_from_the_summary() {
+    let (s, id, root, _) = session(Some(vec![said("第一回答", 99_500), said("要点", 50), Scripted::say("第二回答")]));
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "第一问", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, idle);
+    s.prompt(&id, "r2", "第二问", Delivery::Steer, Vec::new()).unwrap();
+    let got = feed_until(&feed, turn_end);
+    let told = got.iter().find(|e| matches!(e, SessionEvent::Compacted { .. }));
+    assert!(
+        matches!(told, Some(SessionEvent::Compacted { before: Some(99_505), summary: Some(s), .. }) if s == "要点"),
+        "{got:?}"
+    );
+    feed_until(&feed, idle);
+    drop(feed);
+    drop(s);
+
+    let m = model(vec![Scripted::say("第三回答")]);
+    let again = host(&root, Some(m.clone()));
+    let (_, feed) = again.follow(&id, None).unwrap();
+    again.prompt(&id, "r3", "第三问", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, turn_end);
+    let sent = &m.requests()[0].messages;
+    let Message::User { text } = &sent[0] else { panic!("{sent:?}") };
+    assert!(text.starts_with(COMPACTED_PREAMBLE) && text.contains("要点"), "{text}");
+    assert_eq!(users(&sent[1..]), ["第二问", "第三问"], "the newest message stayed, the rest is the summary");
+}
+
+#[test]
+fn compaction_asked_for_between_turns_summarizes_the_conversation() {
+    let (s, id, _, m) = session(Some(vec![Scripted::say("回答"), said("要点", 50)]));
+    let m = m.unwrap();
+    let (_, feed) = s.follow(&id, None).unwrap();
+    s.prompt(&id, "r1", "问", Delivery::Steer, Vec::new()).unwrap();
+    feed_until(&feed, idle);
+    s.compact(&id, "r2").unwrap();
+    let got = feed_until(&feed, idle);
+    assert!(got.iter().any(|e| matches!(e, SessionEvent::Compacted { .. })), "{got:?}");
+    assert_eq!(m.requests()[1].messages.last(), Some(&Message::user(COMPACT_PROMPT)));
 }

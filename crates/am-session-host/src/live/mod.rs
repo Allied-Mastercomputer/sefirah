@@ -91,6 +91,7 @@ struct Told {
 pub(crate) enum Work {
     Prompt(String),
     Resume,
+    Compact,
 }
 
 /// The turn thread's controls.
@@ -318,6 +319,16 @@ impl Live {
         let mut t = lock(&self.told);
         let after = t.log.len() as u64;
         if self.keep(&mut t, Some(&Record::Message { after, message: message.clone() }), checkpoint) {
+            self.tell_unsaved(&mut t);
+        }
+    }
+
+    /// Keep a compaction in the journal, durable at once: the model's history is now `summary` and the newest `kept`
+    /// messages.
+    pub(crate) fn compacted(&self, summary: Message, kept: usize) {
+        let mut t = lock(&self.told);
+        let after = t.log.len() as u64;
+        if self.keep(&mut t, Some(&Record::Compacted { after, summary, kept }), true) {
             self.tell_unsaved(&mut t);
         }
     }
@@ -608,6 +619,28 @@ impl Live {
         self.take_back(&mut t);
         drop(t);
         if turns.send(Work::Resume).is_err() {
+            lock(&self.told).busy = false;
+            return Err(SessionError::Ended(self.id.clone()));
+        }
+        Ok(())
+    }
+
+    /// Compact the history now, between turns, at the person's word.
+    pub(crate) fn compact(&self) -> Result<(), SessionError> {
+        let turns = lock(&self.ctl).turns.clone();
+        let mut t = lock(&self.told);
+        if t.journal.is_none() {
+            return Err(SessionError::ReadOnly(self.id.clone()));
+        }
+        if t.busy {
+            return Err(SessionError::Busy(self.id.clone()));
+        }
+        let Some(turns) = turns.filter(|_| t.state != SessionState::Ended) else {
+            return Err(SessionError::Ended(self.id.clone()));
+        };
+        t.busy = true;
+        drop(t);
+        if turns.send(Work::Compact).is_err() {
             lock(&self.told).busy = false;
             return Err(SessionError::Ended(self.id.clone()));
         }

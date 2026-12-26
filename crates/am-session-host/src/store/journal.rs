@@ -22,6 +22,9 @@ pub enum Record {
     Event { seq: u64, at: String, event: SessionEvent },
     /// A message the model sees; `after` events were told before it.
     Message { after: u64, message: Message },
+    /// The history was compacted: from here on the model sees `summary`, then the newest `kept` messages before it.
+    /// The messages it stands for stay in the journal.
+    Compacted { after: u64, summary: Message, kept: usize },
 }
 
 /// A journal as read: its records in order, and whether a torn last line was dropped.
@@ -39,21 +42,26 @@ impl Loaded {
             .iter()
             .filter_map(|r| match r {
                 Record::Event { seq, at, event } => Some(Entry { seq: *seq, at: at.clone(), event: event.clone() }),
-                Record::Message { .. } => None,
+                Record::Message { .. } | Record::Compacted { .. } => None,
             })
             .collect()
     }
 
-    /// The model's messages, in order.
+    /// The model's history: the messages in order, each compaction standing in for those before its kept ones.
     #[must_use]
     pub fn messages(&self) -> Vec<Message> {
-        self.records
-            .iter()
-            .filter_map(|r| match r {
-                Record::Message { message, .. } => Some(message.clone()),
-                Record::Event { .. } => None,
-            })
-            .collect()
+        let mut out = Vec::new();
+        for record in &self.records {
+            match record {
+                Record::Message { message, .. } => out.push(message.clone()),
+                Record::Compacted { summary, kept, .. } => {
+                    let from = out.len().saturating_sub(*kept);
+                    out.splice(..from, [summary.clone()]);
+                }
+                Record::Event { .. } => {}
+            }
+        }
+        out
     }
 }
 
@@ -122,7 +130,7 @@ pub(crate) fn cut(records: &[Record], at: u64) -> Vec<Record> {
         .iter()
         .filter(|r| match r {
             Record::Event { seq, .. } => *seq <= at,
-            Record::Message { after, .. } => *after <= at + 1,
+            Record::Message { after, .. } | Record::Compacted { after, .. } => *after <= at + 1,
         })
         .cloned()
         .collect()
@@ -247,6 +255,17 @@ mod tests {
         assert!(!loaded.torn);
         assert_eq!(loaded.entries().len(), 4);
         assert_eq!(loaded.messages().len(), 2);
+    }
+
+    #[test]
+    fn a_compaction_stands_for_the_messages_before_its_kept_ones() {
+        let mut records = sample();
+        records.push(Record::Compacted { after: 4, summary: Message::user("要点"), kept: 1 });
+        records.push(Record::Message { after: 4, message: Message::user("再问") });
+        let loaded = load(&written(&records), false).unwrap();
+        assert_eq!(loaded.messages(), [Message::user("要点"), Message::user("回答"), Message::user("再问")]);
+        assert_eq!(loaded.entries().len(), 4);
+        assert_eq!(cut(&records, 2), sample()[..5].to_vec(), "a cut before it drops it");
     }
 
     #[test]

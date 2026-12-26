@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use am_agent_loop::{Decision, EndReason, LoopEvent};
 use am_backend_proto::{CallError, Event, Message, Usage};
-use am_session_proto::{CallId, Level, SessionEvent, Tokens, ToolOutcome, TurnOutcome};
+use am_session_proto::{CallId, CompactReason, Level, SessionEvent, Tokens, ToolOutcome, TurnOutcome};
 use serde_json::Value;
 
 use super::ports::Pricing;
@@ -61,6 +61,17 @@ impl LoopMap {
         self.ids.lock().unwrap_or_else(PoisonError::into_inner).of(id)
     }
 
+    /// The usage event after a model call that spent `usage`, priced as the last model that answered.
+    fn counted(&mut self, usage: Usage) -> SessionEvent {
+        if let Some(c) = self.model.as_deref().and_then(|model| self.pricing.micros(model, &usage)) {
+            self.cost = Some(self.cost.unwrap_or(0) + c);
+        }
+        self.usage = self.usage.plus(usage);
+        let u = self.usage;
+        let tokens = Tokens { input: u.input, output: u.output, cache_read: u.cache_read, cache_write: u.cache_write };
+        SessionEvent::Usage { model: self.model.clone(), tokens, cost_micros: self.cost }
+    }
+
     /// The session events `event` tells.
     pub(crate) fn event(&mut self, event: LoopEvent) -> Vec<SessionEvent> {
         match event {
@@ -75,15 +86,8 @@ impl LoopMap {
                 vec![SessionEvent::Notice { level: Level::Warn, text: format!("model request failed; {line}") }]
             }
             LoopEvent::StepEnded { usage, model, .. } => {
-                if let Some(c) = self.pricing.micros(&model, &usage) {
-                    self.cost = Some(self.cost.unwrap_or(0) + c);
-                }
-                self.usage = self.usage.plus(usage);
                 self.model = Some(model);
-                let u = self.usage;
-                let tokens =
-                    Tokens { input: u.input, output: u.output, cache_read: u.cache_read, cache_write: u.cache_write };
-                vec![SessionEvent::Usage { model: self.model.clone(), tokens, cost_micros: self.cost }]
+                vec![self.counted(usage)]
             }
             LoopEvent::ApprovalDecided { id, decision } => {
                 let call = self.call(&id);
@@ -108,8 +112,16 @@ impl LoopMap {
                 vec![SessionEvent::ToolDone { call, outcome, text: cut(&text) }]
             }
             LoopEvent::Notice { text } => vec![SessionEvent::Notice { level: Level::Info, text }],
-            LoopEvent::Compacted { before, .. } => {
-                vec![SessionEvent::Notice { level: Level::Info, text: LoopEvent::compacted_line(before) }]
+            LoopEvent::Compacted { reason, before, summary, usage, .. } => {
+                let reason = match reason {
+                    am_agent_loop::CompactReason::Manual => CompactReason::Manual,
+                    am_agent_loop::CompactReason::Auto => CompactReason::Auto,
+                };
+                let mut out = vec![SessionEvent::Compacted { reason, before, summary }];
+                if usage.total() > 0 {
+                    out.push(self.counted(usage));
+                }
+                out
             }
             LoopEvent::TurnEnded { end, .. } => {
                 let mut out = Vec::new();
@@ -177,17 +189,26 @@ fn cut(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use am_agent_loop::CompactReason;
-
     use super::*;
     use crate::ports::NoPrices;
 
     #[test]
-    fn a_compaction_is_told_as_a_notice() {
+    fn a_compaction_is_told_in_its_place_with_what_it_cost() {
         let mut map = LoopMap::new(Arc::default(), Arc::new(NoPrices));
-        let event = LoopEvent::Compacted { reason: CompactReason::Auto, before: Some(160_000), summary: None };
-        let text = LoopEvent::compacted_line(Some(160_000));
-        assert!(text.contains("160000"), "{text}");
-        assert_eq!(map.event(event), [SessionEvent::Notice { level: Level::Info, text }]);
+        let event = LoopEvent::Compacted {
+            reason: am_agent_loop::CompactReason::Auto,
+            before: Some(160_000),
+            summary: Some("要点".into()),
+            kept: Some(2),
+            usage: Usage { input: 40, output: 5, ..Usage::default() },
+        };
+        let told = map.event(event);
+        let want = SessionEvent::Compacted {
+            reason: CompactReason::Auto,
+            before: Some(160_000),
+            summary: Some("要点".into()),
+        };
+        assert_eq!(told[0], want);
+        assert!(matches!(&told[1..], [SessionEvent::Usage { tokens, .. }] if tokens.input == 40), "{told:?}");
     }
 }
