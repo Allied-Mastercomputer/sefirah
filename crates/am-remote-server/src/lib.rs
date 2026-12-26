@@ -2,7 +2,8 @@
 //! with a [`Request`] answers with a [`Reply`]; one WebSocket at `/api/mux`
 //! carries every stream ([`Up`](am_remote::Up) and [`Down`](am_remote::Down) frames); `/api/openapi.json` and
 //! `/api/schemas` publish the catalog, and `/api/docs` is a page to read it in; every other path serves the web app's
-//! files. [`register`] answers the handshake (`harness/system/hello`).
+//! files. [`register`] answers the handshake (`harness/system/hello`), and [`register_logs`] follows the logs of the harness
+//! (`harness/system/logs`).
 //!
 //! The server binds one address and refuses a wildcard one. At start it makes a token: `/connect?token=…` trades it
 //! for a signed cookie that lasts 30 days, and a client may send it as `Authorization: Bearer …` instead. Every
@@ -14,7 +15,10 @@
 mod auth;
 mod docs;
 mod files;
+mod logs;
 mod mux;
+
+pub use logs::{register_logs, LogHost, LogRefusal};
 
 use am_remote::host::Router;
 use am_remote::{ApiInfo, Catalog, Outcome, Reply, Request};

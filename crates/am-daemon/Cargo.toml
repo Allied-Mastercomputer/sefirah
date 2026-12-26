@@ -1,0 +1,17 @@
+[package]
+name = "am-daemon"
+description = "The daemon of a harness on its machine: one per state folder, found by the clients that connect to it, with a log that outlives the terminal it was started from"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+am-host-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -8,7 +8,9 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+am-daemon = { path = "../am-daemon" }
 am-remote.workspace = true
+am-session-api.workspace = true
 am-system-api.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 getrandom = "0.3"
@@ -36,6 +38,8 @@ am-project-api.workspace = true
 am-run-api.workspace = true
 am-search-api.workspace = true
 am-settings-api.workspace = true
-am-session-api.workspace = true
+am-host-util.workspace = true
+serde.workspace = true
 schemars = "1.2"
+ts-rs = { version = "12", features = ["no-serde-warnings"] }
 tungstenite = "0.29"

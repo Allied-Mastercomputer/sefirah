@@ -10,7 +10,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shared = am_settings_api::register(am_project_api::register(am_model_api::register(shared)));
     let shared = am_run_api::register::<am_run_api::Plain, _>(shared);
     let shared = am_changes_api::register::<am_changes_api::PlainChanges, _>(shared);
-    let catalog = am_search_api::register::<am_search_api::PlainKind, _>(shared);
+    let shared = am_search_api::register::<am_search_api::PlainKind, _>(shared);
+    let catalog = am_system_api::register_logs::<am_system_api::PlainLog, _>(shared);
     let version = env!("CARGO_PKG_VERSION");
     let config = Config {
         addr: std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1:0".into()).parse()?,
