@@ -219,18 +219,58 @@ fn a_rejected_call_is_denied_and_the_turn_goes_on() {
 }
 
 #[test]
-fn a_cancel_stops_the_turn() {
-    let (s, id, _, _) = session(Some(vec![Scripted::Hang]));
+fn a_cancel_stops_the_turn_and_a_retry_goes_on_without_sending_the_prompt_again() {
+    let (s, id, _, m) = session(Some(vec![Scripted::Hang, Scripted::say("想好了")]));
+    let m = m.unwrap();
     let (_, feed) = s.follow(&id, None).unwrap();
     s.prompt(&id, "r1", "慢慢想", Delivery::Steer, Vec::new()).unwrap();
-    feed_until(&feed, |e| *e == SessionEvent::State { state: SessionState::Running });
+    // the cancel must find the model call hanging, or the retry would get the hang
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while m.requests().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     s.cancel(&id).unwrap();
     let got = feed_until(&feed, turn_end);
     assert_eq!(got.last(), Some(&SessionEvent::TurnEnd { outcome: TurnOutcome::Cancelled }));
     feed_until(&feed, idle);
     s.retry(&id, "r2").unwrap();
-    let again = feed_until(&feed, |e| matches!(e, SessionEvent::Prompt { .. }));
-    assert_eq!(again.last(), Some(&SessionEvent::Prompt { text: "慢慢想".into() }));
+    let again = feed_until(&feed, turn_end);
+    assert!(!again.iter().any(|e| matches!(e, SessionEvent::Prompt { .. })), "{again:?}");
+    assert_eq!(again.last(), Some(&SessionEvent::TurnEnd { outcome: TurnOutcome::Done }));
+    assert_eq!(users(&m.requests()[1].messages), ["慢慢想"]);
+}
+
+fn users(messages: &[Message]) -> Vec<&str> {
+    messages
+        .iter()
+        .filter_map(|m| match m {
+            Message::User { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_retry_after_a_failed_call_keeps_the_attachments_and_runs_no_tool_twice() {
+    let fail = Scripted::Fail(am_backend_proto::CallError::Status { code: 500, body: "down".into() });
+    let script = vec![Scripted::call_tool("c1", "status", json!({})), fail, Scripted::say("好了")];
+    let (s, id, _, m) = session(Some(script));
+    let (_, feed) = s.follow(&id, None).unwrap();
+    let attached =
+        vec![am_session_host::views::Attached { label: "大纲".into(), text: "第一章".into(), source: None }];
+    s.prompt(&id, "r1", "看看", Delivery::Steer, attached).unwrap();
+    let got = feed_until(&feed, turn_end);
+    assert!(matches!(got.last(), Some(SessionEvent::TurnEnd { outcome: TurnOutcome::Failed { .. } })));
+    feed_until(&feed, idle);
+    s.retry(&id, "r2").unwrap();
+    let again = feed_until(&feed, turn_end);
+    assert!(!again.iter().any(|e| matches!(e, SessionEvent::ToolCall { .. })), "the call ran once: {again:?}");
+    let requests = m.unwrap().requests();
+    let sent = &requests[2].messages;
+    let asked = users(sent);
+    assert_eq!(asked.len(), 1, "the prompt is sent once: {asked:?}");
+    assert!(asked[0].contains("看看") && asked[0].contains("第一章"), "the attachment is kept");
+    assert!(matches!(sent.last(), Some(Message::ToolResult { .. })));
 }
 
 #[test]

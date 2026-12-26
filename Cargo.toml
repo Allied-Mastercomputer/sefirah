@@ -5,25 +5,25 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.11.0"
+version = "0.11.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Allied-Mastercomputer/sefirah"
 publish = false
 
 [workspace.dependencies]
-am-agent-claude-code = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.1" }
-am-agent-loop = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.1" }
-am-backend-process = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.1" }
-am-backend-proto = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.1" }
-am-backend-router = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.1" }
-am-backend-testkit = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.1" }
+am-agent-claude-code = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.2" }
+am-agent-loop = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.2" }
+am-backend-process = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.2" }
+am-backend-proto = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.2" }
+am-backend-router = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.2" }
+am-backend-testkit = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.2" }
 am-changes-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.23.0" }
 am-host-util = { git = "https://github.com/Allied-Mastercomputer/am-util", tag = "v0.5.0" }
 am-model-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.23.0" }
 am-project-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.23.0" }
 am-remote = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.23.0" }
-am-routing = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.1" }
+am-routing = { git = "https://github.com/Allied-Mastercomputer/zaratul", tag = "v0.10.2" }
 am-run-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.23.0" }
 am-search-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.23.0" }
 am-session-api = { git = "https://github.com/Allied-Mastercomputer/bethel", tag = "v0.23.0" }

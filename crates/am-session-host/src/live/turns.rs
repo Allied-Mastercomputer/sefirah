@@ -12,7 +12,7 @@ use am_session_proto::{Level, SessionEvent, SessionState};
 
 use am_session_tools::LocalTools;
 
-use super::{lock, Bridge, Live};
+use super::{lock, Bridge, Live, Work};
 use crate::maker::{cache_key, AgentError, AgentMaker, Link, Way};
 use crate::map::LoopMap;
 use crate::policy::SessionTools;
@@ -37,7 +37,7 @@ pub(crate) struct Workshop {
 
 /// Start the turn thread of `live`, whose model history so far is `messages`.
 pub(crate) fn spawn(live: &Arc<Live>, shop: Workshop, messages: Vec<Message>) {
-    let (tx, rx) = mpsc::channel::<String>();
+    let (tx, rx) = mpsc::channel::<Work>();
     lock(&live.ctl).turns = Some(tx);
     let runner = Arc::clone(live);
     let thread = std::thread::spawn(move || {
@@ -56,7 +56,7 @@ pub(crate) fn spawn(live: &Arc<Live>, shop: Workshop, messages: Vec<Message>) {
         lock(&live.ctl).inbox = Some(agent.turns.inbox());
         for first in rx {
             let mut next = Some(first);
-            while let Some(text) = next {
+            while let Some(work) = next {
                 let wanted = live.meta().settings;
                 if wanted != built {
                     match build(&live, &shop, &wanted) {
@@ -73,7 +73,7 @@ pub(crate) fn spawn(live: &Arc<Live>, shop: Workshop, messages: Vec<Message>) {
                     }
                     built = wanted;
                 }
-                run(&live, &mut agent, &text);
+                run(&live, &mut agent, &work);
                 next = live.after_turn();
             }
         }
@@ -82,11 +82,11 @@ pub(crate) fn spawn(live: &Arc<Live>, shop: Workshop, messages: Vec<Message>) {
 }
 
 /// One turn: its loop events told as session events, its messages kept in the journal.
-fn run(live: &Arc<Live>, agent: &mut Runner, text: &str) {
+fn run(live: &Arc<Live>, agent: &mut Runner, work: &Work) {
     let cancel = live.new_turn();
     live.set_state(SessionState::Running, None);
     let mut map = LoopMap::new(Arc::clone(&live.ids), Arc::clone(&agent.pricing));
-    agent.turns.run_turn(text, &cancel, &mut |e| {
+    let mut sink = |e: LoopEvent| {
         match &e {
             LoopEvent::Appended { message } => {
                 let calls = matches!(message, Message::Assistant { reply } if !reply.calls.is_empty());
@@ -100,7 +100,15 @@ fn run(live: &Arc<Live>, agent: &mut Runner, text: &str) {
         for event in map.event(e) {
             live.tell(event);
         }
-    });
+        if live.unsaved() {
+            // nothing more of this turn would be kept
+            cancel.cancel();
+        }
+    };
+    match work {
+        Work::Prompt(text) => agent.turns.run_turn(text, &cancel, &mut sink),
+        Work::Resume => agent.turns.resume(&cancel, &mut sink),
+    };
     if let Some(native) = agent.turns.native() {
         if let Err(e) = live.update(|meta| meta.native = Some(native)) {
             // the next turn then hands the history over instead

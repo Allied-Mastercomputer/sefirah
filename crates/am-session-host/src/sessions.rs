@@ -44,7 +44,7 @@ pub enum SessionError {
 const COMMANDS: &[Command] = &[
     Command { name: "new", about: "Start a new session in the same workspace" },
     Command { name: "fork", about: "Copy this session up to here into a new one" },
-    Command { name: "retry", about: "Run the last prompt again after a failed or stopped turn" },
+    Command { name: "retry", about: "Go on from where a failed or stopped turn left off" },
     Command { name: "cancel", about: "Stop the turn in flight" },
     Command { name: "model", about: "Pick the model and thinking effort" },
     Command { name: "mode", about: "Ask before writes, plan only, or write the allowed tools on its own" },
@@ -380,23 +380,35 @@ impl Sessions {
         when: Delivery,
         attached: Vec<Attached>,
     ) -> Result<(), SessionError> {
-        let live = self.live(id)?;
+        let live = self.ready(id)?;
         if !Self::first(&live, request)? {
             return Ok(());
         }
         live.prompt(text, when, attached)
     }
 
-    /// Run the last prompt again after a failed or cancelled turn; a `request` id already seen does nothing.
+    /// Go on from where a failed or cancelled turn left off; a `request` id already seen does nothing.
     ///
     /// # Errors
     /// No such session, it is busy, or the last turn did not fail.
     pub fn retry(&self, id: &str, request: &str) -> Result<(), SessionError> {
-        let live = self.live(id)?;
+        let live = self.ready(id)?;
         if !Self::first(&live, request)? {
             return Ok(());
         }
         live.retry()
+    }
+
+    /// The started session `id` to run a turn in: opened again from its journal when a write to that failed and
+    /// nothing runs, so what was not saved is gone from it too.
+    fn ready(&self, id: &str) -> Result<Arc<Live>, SessionError> {
+        let live = self.live(id)?;
+        if !live.unsaved() || live.busy() {
+            return Ok(live);
+        }
+        live.stop();
+        lock(&self.shared.live).remove(id);
+        self.live(id)
     }
 
     fn first(live: &Live, request: &str) -> Result<bool, SessionError> {
@@ -452,7 +464,7 @@ impl Sessions {
     /// # Errors
     /// No such session, or another process drives it.
     pub fn queue_send(&self, id: &str, item: u32) -> Result<bool, SessionError> {
-        self.live(id)?.queue_send(item)
+        self.ready(id)?.queue_send(item)
     }
 
     /// Move a queued prompt before another (to the end without one).

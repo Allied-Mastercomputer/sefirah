@@ -5,6 +5,8 @@
 //! held together: `told` guards what clients see, `ctl` the turn thread's controls.
 
 mod bridge;
+#[cfg(test)]
+mod tests;
 pub(crate) mod turns;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -80,12 +82,21 @@ struct Told {
     turn: Option<(Tokens, Option<u64>)>,
     /// Tokens the last model request sent.
     context: Option<u64>,
+    /// Why the journal could not be written: from then on nothing is written to it.
+    unsaved: Option<String>,
+}
+
+/// What the turn thread runs: a turn on a prompt, or the last turn again from the history as it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Work {
+    Prompt(String),
+    Resume,
 }
 
 /// The turn thread's controls.
 #[derive(Default)]
 struct Ctl {
-    turns: Option<Sender<String>>,
+    turns: Option<Sender<Work>>,
     thread: Option<JoinHandle<()>>,
     inbox: Option<Inbox>,
     cancel: Cancel,
@@ -182,6 +193,7 @@ impl Live {
                 busy: false,
                 turn: None,
                 context: None,
+                unsaved: None,
             }),
             ctl: Mutex::new(ctl),
         }
@@ -215,12 +227,8 @@ impl Live {
     fn tell_in(&self, t: &mut Told, event: SessionEvent) -> u64 {
         let seq = t.log.len() as u64;
         let entry = Entry { seq, at: self.now(), event };
-        if let Some(j) = t.journal.as_mut() {
-            let record = Record::Event { seq, at: entry.at.clone(), event: entry.event.clone() };
-            if let Err(e) = j.append(&record) {
-                tracing::warn!(session = %self.id, "journal write failed: {e}");
-            }
-        }
+        let record = Record::Event { seq, at: entry.at.clone(), event: entry.event.clone() };
+        let broke = self.keep(t, Some(&record), false);
         t.subs.retain(|s| s.entry(&entry));
         let mut changed = false;
         match &entry.event {
@@ -245,7 +253,40 @@ impl Live {
         if changed {
             self.notify(t);
         }
+        if broke {
+            self.tell_unsaved(t);
+        }
         seq
+    }
+
+    /// Write `record` (none: nothing) to the journal, made durable with `sync`; true when this write found that the
+    /// journal cannot be written.
+    fn keep(&self, t: &mut Told, record: Option<&Record>, sync: bool) -> bool {
+        if t.unsaved.is_some() {
+            return false;
+        }
+        let Some(j) = t.journal.as_mut() else { return false };
+        let written = record.map_or(Ok(()), |r| j.append(r));
+        match written.and_then(|()| if sync { j.sync() } else { Ok(()) }) {
+            Ok(()) => false,
+            Err(e) => {
+                tracing::warn!(session = %self.id, "journal write failed: {e}");
+                t.unsaved = Some(e.to_string());
+                true
+            }
+        }
+    }
+
+    /// Tell clients that the journal cannot be written.
+    fn tell_unsaved(&self, t: &mut Told) {
+        let text = format!("{UNSAVED} ({})", t.unsaved.clone().unwrap_or_default());
+        self.tell_in(t, SessionEvent::Notice { level: Level::Fail, text });
+    }
+
+    /// Whether a write to the journal failed: the turn in flight stops, and the session is opened again from what was
+    /// saved before it runs another.
+    pub(crate) fn unsaved(&self) -> bool {
+        lock(&self.told).unsaved.is_some()
     }
 
     fn notify(&self, t: &Told) {
@@ -276,21 +317,16 @@ impl Live {
     pub(crate) fn note(&self, message: &Message, checkpoint: bool) {
         let mut t = lock(&self.told);
         let after = t.log.len() as u64;
-        if let Some(j) = t.journal.as_mut() {
-            let r = j.append(&Record::Message { after, message: message.clone() });
-            let r = r.and_then(|()| if checkpoint { j.sync() } else { Ok(()) });
-            if let Err(e) = r {
-                tracing::warn!(session = %self.id, "journal write failed: {e}");
-            }
+        if self.keep(&mut t, Some(&Record::Message { after, message: message.clone() }), checkpoint) {
+            self.tell_unsaved(&mut t);
         }
     }
 
     /// Make the journal durable (a turn's end).
     pub(crate) fn sync(&self) {
-        if let Some(j) = lock(&self.told).journal.as_mut() {
-            if let Err(e) = j.sync() {
-                tracing::warn!(session = %self.id, "journal sync failed: {e}");
-            }
+        let mut t = lock(&self.told);
+        if self.keep(&mut t, None, true) {
+            self.tell_unsaved(&mut t);
         }
     }
 
@@ -417,7 +453,7 @@ impl Live {
             self.tell_in(&mut t, SessionEvent::Prompt { text: text.to_string() });
             self.messages.push(text);
             drop(t);
-            if turns.send(full).is_err() {
+            if turns.send(Work::Prompt(full)).is_err() {
                 lock(&self.told).busy = false;
                 return Err(SessionError::Ended(self.id.clone()));
             }
@@ -438,19 +474,19 @@ impl Live {
 
     /// What the turn thread runs next once a turn ended: prompts that reached the inbox after its last step, else the
     /// first queued prompt; `None` leaves the session idle.
-    pub(crate) fn after_turn(&self) -> Option<String> {
+    pub(crate) fn after_turn(&self) -> Option<Work> {
         let inbox = lock(&self.ctl).inbox.clone();
         let left = inbox.map_or_else(Vec::new, |i| i.take());
         let mut t = lock(&self.told);
-        if !left.is_empty() {
-            return Some(left.join("\n\n"));
+        if !left.is_empty() && t.unsaved.is_none() {
+            return Some(Work::Prompt(left.join("\n\n")));
         }
-        if !t.meta.queue.is_empty() && t.state != SessionState::Ended {
+        if !t.meta.queue.is_empty() && t.state != SessionState::Ended && t.unsaved.is_none() {
             let next = t.meta.queue.remove(0);
             self.queue_changed(&mut t);
             self.tell_in(&mut t, SessionEvent::Prompt { text: next.text.clone() });
             self.messages.push(&next.text);
-            return Some(with_attached(&next.text, &next.attached));
+            return Some(Work::Prompt(with_attached(&next.text, &next.attached)));
         }
         t.busy = false;
         if t.state != SessionState::Ended && t.state != SessionState::Idle {
@@ -516,27 +552,34 @@ impl Live {
         Ok(changed)
     }
 
-    /// Run the last prompt again after a failed or cancelled turn.
+    /// Go on from where a failed or cancelled turn left off: the agent runs again on the history as it stands, so
+    /// the prompt is not sent twice and no finished tool call runs again.
     pub(crate) fn retry(&self) -> Result<(), SessionError> {
-        let last = {
-            let t = lock(&self.told);
-            if t.busy {
-                return Err(SessionError::Busy(self.id.clone()));
-            }
-            let failed = t.log.iter().rev().find_map(|e| match &e.event {
-                SessionEvent::TurnEnd { outcome } => Some(!matches!(outcome, TurnOutcome::Done)),
-                _ => None,
-            });
-            if failed != Some(true) {
-                return Err(SessionError::Invalid("the last turn did not fail or stop; nothing to retry".into()));
-            }
-            t.log.iter().rev().find_map(|e| match &e.event {
-                SessionEvent::Prompt { text } => Some(text.clone()),
-                _ => None,
-            })
+        let turns = lock(&self.ctl).turns.clone();
+        let mut t = lock(&self.told);
+        if t.journal.is_none() {
+            return Err(SessionError::ReadOnly(self.id.clone()));
+        }
+        if t.busy {
+            return Err(SessionError::Busy(self.id.clone()));
+        }
+        let failed = t.log.iter().rev().find_map(|e| match &e.event {
+            SessionEvent::TurnEnd { outcome } => Some(!matches!(outcome, TurnOutcome::Done)),
+            _ => None,
+        });
+        if failed != Some(true) {
+            return Err(SessionError::Invalid("the last turn did not fail or stop; nothing to retry".into()));
+        }
+        let Some(turns) = turns.filter(|_| t.state != SessionState::Ended) else {
+            return Err(SessionError::Ended(self.id.clone()));
         };
-        let text = last.ok_or_else(|| SessionError::Invalid("the session has no prompt to retry".into()))?;
-        self.prompt(&text, Delivery::Steer, Vec::new())
+        t.busy = true;
+        drop(t);
+        if turns.send(Work::Resume).is_err() {
+            lock(&self.told).busy = false;
+            return Err(SessionError::Ended(self.id.clone()));
+        }
+        Ok(())
     }
 
     /// Stop the turn in flight.
@@ -640,6 +683,10 @@ impl Live {
 
 /// The text of a lost turn's notice.
 const STOPPED: &str = "the session host stopped during this turn; its unfinished work is lost";
+
+/// The text of the notice told when the journal cannot be written.
+const UNSAVED: &str = "the session's history cannot be saved, so this turn stops and nothing from here on is kept; \
+                       the next prompt opens the session again from what was saved";
 
 /// The prompt the model gets: the author's text and the texts sent along.
 pub(crate) fn with_attached(text: &str, attached: &[Attached]) -> String {
