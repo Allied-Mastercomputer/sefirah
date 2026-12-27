@@ -10,6 +10,7 @@ ports and builds its agents. Around it, the server of a harness API and the sess
 | Crate | What it is |
 |---|---|
 | `am-session-host` | `Sessions` (the API) and `LocalSessions` (a session-protocol client per frontend) over a sessions folder. A session's turns run on an API model through the host's own loop, or on the Claude Code program and the person's own login; a chat may move between the two, and its journal is the record either way |
+| `am-session-mcp` | The person's MCP servers for a session's agent: `mcpServers` files from the person's own to the project's, stdio and HTTP servers, their tools offered as `mcp__<server>__<tool>` |
 | `am-session-tools` | The tools of a session served to a program that runs its turns: MCP over local HTTP, one address and token per turn, calls that wait as long as a person takes to approve them |
 | `am-session-serve` | The `harness/session/*` methods of a harness API ([`am-session-api`](https://github.com/Allied-Mastercomputer/bethel)) served by `Sessions`: `register` adds every handler to a host router; a harness names its workspaces and reads attached units through the `Workspaces` port |
 | `am-model-serve` | The `harness/model/*` methods of a harness API ([`am-model-api`](https://github.com/Allied-Mastercomputer/bethel)): runners, profiles, routes and effort read from the harness's own settings files and written back into them, checked first and with their comments kept. A harness gives its files, kinds of work and drivers through the `ModelConfig` port |

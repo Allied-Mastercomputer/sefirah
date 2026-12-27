@@ -113,6 +113,11 @@ pub struct Profile {
     /// The person's memory file, kept by the [`crate::REMEMBER`] and [`crate::FORGET`] tools when the maker offers
     /// them, and shown in the prompt.
     pub memory: Option<PathBuf>,
+    /// The person's MCP server files (`{"mcpServers": {…}}`), broad to specific: the person's own, then the
+    /// project's; a server named again replaces the earlier one. Their tools join the agent's.
+    pub mcp: Vec<PathBuf>,
+    /// The variables the MCP servers run with, which their files may name as `${VAR}`; a harness passes its own.
+    pub mcp_env: Env,
     /// The price of a model call.
     pub pricing: Arc<dyn Pricing>,
 }
@@ -129,6 +134,8 @@ impl Default for Profile {
             skills: Vec::new(),
             instructions: Vec::new(),
             memory: None,
+            mcp: Vec::new(),
+            mcp_env: Env::new(),
             pricing: Arc::new(NoPrices),
         }
     }
@@ -146,6 +153,7 @@ impl std::fmt::Debug for Profile {
             .field("skills", &self.skills)
             .field("instructions", &self.instructions)
             .field("memory", &self.memory)
+            .field("mcp", &self.mcp)
             .finish_non_exhaustive()
     }
 }

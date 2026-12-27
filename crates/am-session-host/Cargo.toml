@@ -13,6 +13,7 @@ am-agent-loop.workspace = true
 am-backend-process.workspace = true
 am-backend-proto.workspace = true
 am-session-proto.workspace = true
+am-session-mcp = { path = "../am-session-mcp" }
 am-session-tools = { path = "../am-session-tools" }
 serde.workspace = true
 serde_json.workspace = true

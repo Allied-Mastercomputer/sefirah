@@ -145,7 +145,8 @@ fn run(live: &Arc<Live>, agent: &mut Runner, work: &Work) {
 /// What runs the turns of `live` with `settings`: the maker's parts, the session's tools policy, approvals and cache key.
 fn build(live: &Arc<Live>, shop: &Workshop, settings: &Settings) -> Result<Runner, AgentError> {
     let link = Link { id: live.id.clone(), messages: live.messages.clone(), settings: settings.clone() };
-    let parts = shop.maker.make(live.workspace.as_deref(), &link)?;
+    let mut parts = shop.maker.make(live.workspace.as_deref(), &link)?;
+    parts.tools = crate::mcp::attach(live, parts.tools);
     let mut config = parts.config;
     config.cache_key = Some(cache_key(&live.id));
     if let Some(effort) = settings.effort {
