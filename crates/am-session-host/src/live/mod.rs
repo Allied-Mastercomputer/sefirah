@@ -135,6 +135,8 @@ pub(crate) struct Live {
     pub(crate) messages: AuthorMessages,
     pub(crate) ids: Arc<Mutex<Ids>>,
     pub(crate) profile: Profile,
+    /// What became of the MCP servers its agent started.
+    pub(crate) servers: crate::mcp::Runs,
     notices: Notices,
     told: Mutex<Told>,
     ctl: Mutex<Ctl>,
@@ -184,6 +186,7 @@ impl Live {
             messages,
             ids: Arc::new(Mutex::new(Ids::after(last_call))),
             profile: start.profile,
+            servers: crate::mcp::Runs::default(),
             notices: start.notices,
             told: Mutex::new(Told {
                 meta: start.meta,

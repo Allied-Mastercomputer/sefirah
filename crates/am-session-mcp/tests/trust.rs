@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, reason = "a test: a failed unwrap is the report")]
 
 use am_backend_proto::Env;
-use am_session_mcp::{load, McpTools, Source};
+use am_session_mcp::{load, Failure, McpTools, Source};
 
 #[test]
 fn a_command_of_a_project_not_trusted_never_runs_and_runs_once_trusted() {
@@ -18,7 +18,7 @@ fn a_command_of_a_project_not_trusted_never_runs_and_runs_once_trusted() {
     assert_eq!((held.servers.len(), held.waiting.clone()), (0, vec!["build".to_string()]));
     let (mcp, problems) = McpTools::start(&held.servers, &Env::new()).unwrap();
     drop(mcp);
-    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(problems, Vec::<Failure>::new());
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert!(!mark.exists(), "the command did not run");
 

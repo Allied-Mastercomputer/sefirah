@@ -83,7 +83,8 @@ fn a_servers_tools_are_offered_and_called_and_one_that_fails_to_start_is_told() 
     let servers = [http("toy", serve()), http("gone", format!("http://{gone}/mcp"))];
     let (mcp, problems) = McpTools::start(&servers, &Env::new()).unwrap();
     assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].starts_with("MCP server gone:"), "{problems:?}");
+    assert_eq!(problems[0].server, "gone");
+    assert!(!problems[0].error.contains(&gone.to_string()), "no address in the error: {problems:?}");
     let tools = mcp.tools();
     let names: Vec<(&str, bool)> = tools.iter().map(|t| (t.spec.name.as_str(), t.read_only)).collect();
     assert_eq!(names, [("mcp__toy__echo", true), ("mcp__toy__boom", false)]);

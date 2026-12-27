@@ -11,8 +11,8 @@ use serde_json::Value;
 pub enum ConfigError {
     #[error("a name holds only letters, digits, '_' and '-'")]
     Name,
-    #[error("{0}")]
-    Shape(#[from] serde_json::Error),
+    #[error("the entry is not in the expected form: {0}")]
+    Shape(String),
     #[error("the sse transport is not supported; use http")]
     Sse,
     #[error("it needs a command or a url")]
@@ -23,8 +23,28 @@ pub enum ConfigError {
     Kind(String),
     #[error("the variable {0} is not set")]
     Unset(String),
-    #[error("\"${{\" without \"}}\" in {0:?}")]
-    Unclosed(String),
+    #[error("a \"${{\" without its \"}}\"")]
+    Unclosed,
+    #[error("{0}")]
+    File(String),
+}
+
+/// What `e` says, without the values it quotes: a value read from a file can be a secret.
+pub(crate) fn plain(e: &serde_json::Error) -> String {
+    let text = e.to_string();
+    let mut out = String::new();
+    let mut quoted = false;
+    for c in text.chars() {
+        if c == '"' {
+            if !quoted {
+                out.push_str("\"…\"");
+            }
+            quoted = !quoted;
+        } else if !quoted {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// How a server is reached.
@@ -82,22 +102,22 @@ pub struct Servers {
 }
 
 #[derive(Deserialize)]
-struct File {
+pub(crate) struct File {
     #[serde(default, rename = "mcpServers")]
-    servers: BTreeMap<String, Value>,
+    pub(crate) servers: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
-struct Raw {
+pub(crate) struct Raw {
     #[serde(rename = "type")]
-    kind: Option<String>,
-    command: Option<String>,
+    pub(crate) kind: Option<String>,
+    pub(crate) command: Option<String>,
     #[serde(default)]
     args: Vec<String>,
     #[serde(default)]
     env: BTreeMap<String, String>,
     cwd: Option<String>,
-    url: Option<String>,
+    pub(crate) url: Option<String>,
     #[serde(default)]
     headers: BTreeMap<String, String>,
     #[serde(default)]
@@ -108,43 +128,28 @@ struct Raw {
 /// names none. A file not trusted changes nothing: its servers neither start nor replace or switch off another's, and
 /// their names are held back.
 pub fn load(files: &[Source], var: &dyn Fn(&str) -> Option<String>) -> Servers {
-    let mut named: BTreeMap<String, Result<Option<Server>, ConfigError>> = BTreeMap::new();
-    let (mut problems, mut waiting) = (Vec::new(), Vec::new());
-    for source in files {
-        let path = &source.path;
-        let Ok(text) = std::fs::read_to_string(path) else { continue };
-        let file: File = match serde_json::from_str(&text) {
-            Ok(file) => file,
-            Err(e) => {
-                problems.push(format!("{}: {e}", path.display()));
-                continue;
+    let listing = crate::list::list(files, var);
+    let mut out = Servers::default();
+    for u in &listing.unreadable {
+        out.problems.push(format!("{}: {}", u.file.display(), u.error));
+    }
+    for entry in listing.entries {
+        match (&entry.state, entry.server()) {
+            (_, Some(server)) => out.servers.push(server.clone()),
+            (crate::list::State::Untrusted, _) => out.waiting.push(entry.name),
+            (crate::list::State::Invalid { error }, _) => {
+                out.problems.push(format!("MCP server {}: {error}", entry.name));
             }
-        };
-        if !source.trusted {
-            waiting.extend(file.servers.into_keys());
-            continue;
-        }
-        let dir = path.parent().unwrap_or(Path::new("."));
-        for (name, value) in file.servers {
-            let server = server(&name, value, dir, var);
-            named.insert(name, server);
+            _ => {}
         }
     }
-    let mut servers = Vec::new();
-    for (name, found) in named {
-        match found {
-            Ok(Some(server)) => servers.push(server),
-            Ok(None) => {}
-            Err(why) => problems.push(format!("MCP server {name}: {why}")),
-        }
-    }
-    waiting.sort();
-    waiting.dedup();
-    Servers { servers, waiting, problems }
+    out.waiting.sort();
+    out.waiting.dedup();
+    out
 }
 
 /// The server `name` as `value` gives it, its relative folder under `dir`; none when it is switched off.
-fn server(
+pub(crate) fn server(
     name: &str,
     value: Value,
     dir: &Path,
@@ -153,7 +158,7 @@ fn server(
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
         return Err(ConfigError::Name);
     }
-    let raw: Raw = serde_json::from_value(value)?;
+    let raw: Raw = serde_json::from_value(value).map_err(|e| ConfigError::Shape(plain(&e)))?;
     if raw.disabled {
         return Ok(None);
     }
@@ -184,7 +189,7 @@ fn expand(text: &str, var: &dyn Fn(&str) -> Option<String>) -> Result<String, Co
     while let Some(start) = rest.find("${") {
         out.push_str(&rest[..start]);
         let after = &rest[start + 2..];
-        let Some(end) = after.find('}') else { return Err(ConfigError::Unclosed(text.to_string())) };
+        let Some(end) = after.find('}') else { return Err(ConfigError::Unclosed) };
         let inner = &after[..end];
         let (name, default) = match inner.split_once(":-") {
             Some((name, default)) => (name, Some(default)),

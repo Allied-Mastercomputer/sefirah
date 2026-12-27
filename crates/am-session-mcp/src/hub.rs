@@ -14,6 +14,37 @@ use rmcp::{RoleClient, ServiceExt as _};
 use serde_json::Value;
 
 use crate::config::{Server, Transport};
+use crate::list::ServerTool;
+
+/// A server that did not start, and why: the text holds none of the values its entry was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub server: String,
+    pub error: String,
+}
+
+impl Failure {
+    fn new(name: &str, error: &str, servers: &[Server]) -> Failure {
+        let mut error = error.to_string();
+        if let Some(server) = servers.iter().find(|s| s.name == name) {
+            let mut values: Vec<&str> = match &server.transport {
+                Transport::Stdio { args, env, .. } => args.iter().chain(env.values()).map(String::as_str).collect(),
+                // an error may quote a part of the address or of a header (a password, a query, a token)
+                Transport::Http { url, headers } => std::iter::once(url.as_str())
+                    .chain(url.split(['/', '@', '?', '&', '=', '#']).filter(|p| p.len() >= 8 && !p.contains(':')))
+                    .chain(url.split(['/', '@']).filter_map(|p| p.split_once(':').map(|(_, rest)| rest)))
+                    .chain(headers.values().flat_map(|v| [v.as_str(), v.rsplit(' ').next().unwrap_or(v)]))
+                    .collect(),
+            };
+            // the longest first, so a value inside another is not left half shown
+            values.sort_by_key(|v| std::cmp::Reverse(v.len()));
+            for value in values.into_iter().filter(|v| v.len() >= 3) {
+                error = error.replace(value, "…");
+            }
+        }
+        Failure { server: name.to_string(), error }
+    }
+}
 
 /// How long a server has to start and list its tools.
 pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -71,12 +102,11 @@ fn clean(text: &str) -> String {
 }
 
 impl McpTools {
-    /// Start `servers` side by side, a local one with the variables of `env` and its own; what did not start, one line
-    /// each for the person.
+    /// Start `servers` side by side, a local one with the variables of `env` and its own; those that did not start.
     ///
     /// # Errors
     /// The runtime the servers run on cannot be made.
-    pub fn start(servers: &[Server], env: &Env) -> std::io::Result<(McpTools, Vec<String>)> {
+    pub fn start(servers: &[Server], env: &Env) -> std::io::Result<(McpTools, Vec<Failure>)> {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
         let started: Vec<_> = servers
             .iter()
@@ -103,11 +133,25 @@ impl McpTools {
                     }
                     clients.insert(name, client);
                 }
-                Ok(Err(e)) => problems.push(format!("MCP server {name}: {e}")),
-                Err(e) => problems.push(format!("MCP server {name}: {e}")),
+                Ok(Err(e)) => problems.push(Failure::new(&name, &e.to_string(), servers)),
+                Err(e) => problems.push(Failure::new(&name, &e.to_string(), servers)),
             }
         }
         Ok((McpTools { runtime, clients, tools }, problems))
+    }
+
+    /// The tools of the server `server`, as the server names them.
+    #[must_use]
+    pub fn tools_of(&self, server: &str) -> Vec<ServerTool> {
+        self.tools
+            .iter()
+            .filter(|t| t.server == server)
+            .map(|t| ServerTool {
+                name: t.tool.clone(),
+                summary: t.info.spec.description.clone(),
+                read_only: t.info.read_only,
+            })
+            .collect()
     }
 
     /// The tools of the servers that started.

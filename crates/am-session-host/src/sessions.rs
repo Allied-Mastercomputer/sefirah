@@ -455,6 +455,39 @@ impl Sessions {
         forget_in(self.shared.maker.profile(workspace).memory, entry)
     }
 
+    /// The MCP servers of session `id`'s workspace, with what the session's agent made of those it started (`Idle`
+    /// before its first turn); none is started here.
+    ///
+    /// # Errors
+    /// No such session.
+    pub fn servers(&self, id: &str) -> Result<am_session_mcp::Listing, SessionError> {
+        let profile = self.profile_of(id)?;
+        let live = lock(&self.shared.live).get(id).cloned();
+        Ok(crate::mcp::listing(&profile, live.as_ref().map(|l| &l.servers)))
+    }
+
+    /// The MCP servers a new session of `workspace` would have (none: sessions without a workspace); none is started.
+    #[must_use]
+    pub fn workspace_servers(&self, workspace: Option<&Path>) -> am_session_mcp::Listing {
+        crate::mcp::listing(&self.shared.maker.profile(workspace), None)
+    }
+
+    /// Try the MCP server `name` of `file` as `workspace` names it: start it, list its tools, stop it. No session is
+    /// touched; one that is off or invalid is not started.
+    ///
+    /// # Errors
+    /// No such server, or its file belongs to a project the person does not trust.
+    pub fn check_server(
+        &self,
+        workspace: Option<&Path>,
+        name: &str,
+        file: &Path,
+    ) -> Result<am_session_mcp::Entry, am_session_mcp::CheckError> {
+        let profile = self.shared.maker.profile(workspace);
+        let env = &profile.mcp_env;
+        am_session_mcp::check(&profile.mcp, &|n| env.get(n).map(str::to_string), env, name, file)
+    }
+
     /// The profile of session `id`'s workspace.
     fn profile_of(&self, id: &str) -> Result<Profile, SessionError> {
         let meta = self.shared.store.meta(id).map_err(|_| SessionError::NotFound(id.to_string()))?;

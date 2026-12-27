@@ -9,6 +9,8 @@
 
 mod config;
 mod hub;
+mod list;
 
 pub use config::{load, ConfigError, Server, Servers, Source, Transport};
-pub use hub::{McpTools, CALL_TIMEOUT, STARTUP_TIMEOUT};
+pub use hub::{Failure, McpTools, CALL_TIMEOUT, STARTUP_TIMEOUT};
+pub use list::{check, list, review, CheckError, Entry, Kind, Listing, ServerTool, State, Unreadable};
