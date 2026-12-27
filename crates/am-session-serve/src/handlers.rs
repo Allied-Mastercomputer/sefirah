@@ -12,15 +12,17 @@ use am_remote::{Accepted, Cursor, ErrorCode, NoUplink, Page, PageRequest, Reques
 use am_session_api::{
     Answer, ApprovalScope, Approve, Archive, Attachment, Cancel, Choices, Commands, Compact, Configure, Delete, Follow,
     Forget, Fork, History, List, Mark, Memory, Open, Pin, Prompt, QueueEdit, QueueMove, QueueRemove, QueueSend, Rename,
-    Retry, Revert, SessionAnswerParams, SessionApproveParams, SessionArchiveParams, SessionCancelParams,
-    SessionChoices, SessionChoicesParams, SessionCommandsParams, SessionCompactParams, SessionConfigureParams,
-    SessionDeleteParams, SessionEntry, SessionErrorCode, SessionFollowItem, SessionFollowParams, SessionForgetParams,
-    SessionForkParams, SessionHistoryParams, SessionListParams, SessionMarkParams, SessionMemory, SessionMemoryParams,
-    SessionOpenParams, SessionPinParams, SessionPromptParams, SessionQueueEditParams, SessionQueueMoveParams,
-    SessionQueueRemoveParams, SessionQueueSendParams, SessionRenameParams, SessionRetryParams, SessionRevertParams,
-    SessionRow, SessionSettings, SessionUsage, SessionUsageParams, SlashCommand, Usage,
+    Retry, Revert, ServerCheck, Servers, SessionAnswerParams, SessionApproveParams, SessionArchiveParams,
+    SessionCancelParams, SessionChoices, SessionChoicesParams, SessionCommandsParams, SessionCompactParams,
+    SessionConfigureParams, SessionDeleteParams, SessionEntry, SessionErrorCode, SessionFollowItem,
+    SessionFollowParams, SessionForgetParams, SessionForkParams, SessionHistoryParams, SessionListParams,
+    SessionMarkParams, SessionMemory, SessionMemoryParams, SessionOpenParams, SessionPinParams, SessionPromptParams,
+    SessionQueueEditParams, SessionQueueMoveParams, SessionQueueRemoveParams, SessionQueueSendParams,
+    SessionRenameParams, SessionRetryParams, SessionRevertParams, SessionRow, SessionServerCheckParams, SessionServers,
+    SessionServersParams, SessionSettings, SessionUsage, SessionUsageParams, SlashCommand, ToolServer, Usage,
 };
-use am_session_host::SessionError;
+use am_session_host::{McpCheckError, SessionError};
+use std::path::Path;
 use std::sync::Arc;
 
 /// How many items a page holds when the client names no limit, and at most.
@@ -65,6 +67,8 @@ pub(crate) fn register(router: Router, served: &Arc<Served>) -> Router {
         .on::<Usage>(with(served, usage))
         .on::<Memory>(with(served, memory))
         .on::<Forget>(with(served, forget))
+        .on::<Servers>(with(served, servers))
+        .on::<ServerCheck>(with(served, server_check))
         .feed::<Follow>(move |params, uplink| follow(&follower, params, &uplink))
 }
 
@@ -183,9 +187,7 @@ fn configure(s: &Served, p: SessionConfigureParams) -> Result<SessionSettings, W
 
 fn choices(s: &Served, p: SessionChoicesParams) -> Result<SessionChoices, WireError> {
     let choices = match (&p.session, &p.workspace) {
-        (Some(_), Some(_)) => {
-            return Err(WireError::new(ErrorCode::REQUEST_INVALID, "name a session or a workspace, not both"));
-        }
+        (Some(_), Some(_)) => return Err(both()),
         (Some(session), None) => s.sessions.choices(&session.0).map_err(map::error)?,
         (None, workspace) => {
             let path = workspace.as_ref().map(|id| s.workspaces.path(id)).transpose()?;
@@ -214,6 +216,34 @@ fn forget(s: &Served, p: SessionForgetParams) -> Result<Accepted, WireError> {
         Some(_) => Ok(Accepted { request_id: p.request_id }),
         None => Err(SessionErrorCode::MemoryNotFound.error("the memory holds no such entry")),
     }
+}
+
+fn servers(s: &Served, p: SessionServersParams) -> Result<SessionServers, WireError> {
+    let listing = match (&p.session, &p.workspace) {
+        (Some(_), Some(_)) => return Err(both()),
+        (Some(session), None) => s.sessions.servers(&session.0).map_err(map::error)?,
+        (None, workspace) => {
+            let path = workspace.as_ref().map(|id| s.workspaces.path(id)).transpose()?;
+            s.sessions.workspace_servers(path.as_deref())
+        }
+    };
+    Ok(map::servers(listing))
+}
+
+fn server_check(s: &Served, p: SessionServerCheckParams) -> Result<ToolServer, WireError> {
+    let path = p.workspace.as_ref().map(|id| s.workspaces.path(id)).transpose()?;
+    s.sessions.check_server(path.as_deref(), &p.name, Path::new(&p.file)).map(map::server).map_err(|e| {
+        let code = match e {
+            McpCheckError::Gone { .. } => SessionErrorCode::ServerNotFound,
+            McpCheckError::Untrusted { .. } => SessionErrorCode::ServerUntrusted,
+        };
+        code.error(e.to_string())
+    })
+}
+
+/// The refusal of a call that names a session and a workspace at once.
+fn both() -> WireError {
+    WireError::new(ErrorCode::REQUEST_INVALID, "name a session or a workspace, not both")
 }
 
 /// The session's snapshot, then each of its events and queue changes, until the client closes the stream.

@@ -4,14 +4,17 @@ use crate::Workspaces;
 use am_remote::{ErrorCode, Seq, Timestamp, WireError};
 use am_session_api::{
     Attachment, ContextMeter, Delivery, Effort, MemoryEntry, MemoryId, Mode, ModelChoice, QueueId, QueuedPrompt,
-    SessionChoices, SessionEntry, SessionErrorCode, SessionFollowItem, SessionMemory, SessionOrigin, SessionRow,
-    SessionSettings, SessionUsage, SlashCommand, Stamped, TurnUsage, UsageTotals, Waiting, WorkRef, WorkspaceId,
+    ServerTool, SessionChoices, SessionEntry, SessionErrorCode, SessionFollowItem, SessionMemory, SessionOrigin,
+    SessionRow, SessionServers, SessionSettings, SessionUsage, SlashCommand, Stamped, ToolServer, ToolServerKind,
+    ToolServerState, TurnUsage, UnreadableServers, UsageTotals, Waiting, WorkRef, WorkspaceId,
 };
 use am_session_host::views::{
     Choices, Command, Effort as HostEffort, Entry, Feed, Mode as HostMode, Queued, SessionView, Settings, Snapshot,
     Totals, UsageView, Waiting as HostWaiting,
 };
-use am_session_host::{Delivery as HostDelivery, MemoryEntry as HostMemory, SessionError};
+use am_session_host::{
+    Delivery as HostDelivery, McpKind, McpServer, McpServers, McpState, MemoryEntry as HostMemory, SessionError,
+};
 use am_session_proto::SessionId;
 
 /// A session host error as the wire's: `session/not-found`, `session/busy` (also for a session another process
@@ -170,6 +173,44 @@ pub(crate) fn memory(entries: Option<Vec<HostMemory>>) -> SessionMemory {
         session: e.session.map(SessionId),
     });
     SessionMemory { kept, entries: entries.collect() }
+}
+
+pub(crate) fn servers(listing: McpServers) -> SessionServers {
+    SessionServers {
+        servers: listing.entries.into_iter().map(server).collect(),
+        unreadable: listing
+            .unreadable
+            .into_iter()
+            .map(|u| UnreadableServers { file: u.file.display().to_string(), error: u.error })
+            .collect(),
+    }
+}
+
+/// A tool server as a screen shows it; what it is started with stays on the host.
+pub(crate) fn server(entry: McpServer) -> ToolServer {
+    ToolServer {
+        name: entry.name,
+        file: entry.file.display().to_string(),
+        kind: entry.kind.map(|kind| match kind {
+            McpKind::Stdio => ToolServerKind::Stdio,
+            McpKind::Http => ToolServerKind::Http,
+        }),
+        target: entry.target,
+        state: match entry.state {
+            McpState::Off => ToolServerState::Off,
+            McpState::Untrusted => ToolServerState::Untrusted,
+            McpState::Invalid { error } => ToolServerState::Invalid { error },
+            McpState::Idle => ToolServerState::Idle,
+            McpState::Starting => ToolServerState::Starting,
+            McpState::Ready => ToolServerState::Ready,
+            McpState::Failed { error } => ToolServerState::Failed { error },
+        },
+        tools: entry
+            .tools
+            .into_iter()
+            .map(|t| ServerTool { name: t.name, summary: t.summary, read_only: t.read_only })
+            .collect(),
+    }
 }
 
 pub(crate) fn usage(u: UsageView) -> SessionUsage {
