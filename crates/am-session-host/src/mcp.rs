@@ -37,6 +37,11 @@ pub(crate) fn attach(live: &Live, tools: Arc<dyn ToolHost>) -> Arc<dyn ToolHost>
     for text in problems {
         live.tell(SessionEvent::Notice { level: Level::Warn, text });
     }
+    if !found.waiting.is_empty() {
+        let text =
+            format!("MCP servers of this project wait until the project is trusted: {}", found.waiting.join(", "));
+        live.tell(SessionEvent::Notice { level: Level::Info, text });
+    }
     attached
 }
 

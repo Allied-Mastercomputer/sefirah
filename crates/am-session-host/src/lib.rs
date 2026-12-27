@@ -23,6 +23,7 @@ mod skills;
 pub mod store;
 pub mod views;
 
+pub use am_session_mcp::Source as McpSource;
 pub use client::LocalSessions;
 pub use context::{MemoryEntry, FORGET, INSTRUCTIONS_LIMIT, MEMORY_LIMIT, REMEMBER};
 pub use live::Delivery;

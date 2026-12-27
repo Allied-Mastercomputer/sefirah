@@ -49,10 +49,35 @@ pub struct Server {
     pub transport: Transport,
 }
 
-/// The servers to start, in name order, and what could not be read, one line each for the person.
+/// A file of MCP servers and whether its servers may start: a project's file comes with the project, and its stdio
+/// servers are commands run on the person's machine, so they start only once the person trusts the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    pub path: PathBuf,
+    /// Its servers may start: the person's own file, or a project the person trusts.
+    pub trusted: bool,
+}
+
+impl Source {
+    /// The person's own file.
+    #[must_use]
+    pub fn own(path: impl Into<PathBuf>) -> Source {
+        Source { path: path.into(), trusted: true }
+    }
+
+    /// A project's file, its servers held back until `trusted`.
+    #[must_use]
+    pub fn project(path: impl Into<PathBuf>, trusted: bool) -> Source {
+        Source { path: path.into(), trusted }
+    }
+}
+
+/// The servers to start, in name order; the names a file not trusted yet holds back; what could not be read, one line
+/// each for the person.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Servers {
     pub servers: Vec<Server>,
+    pub waiting: Vec<String>,
     pub problems: Vec<String>,
 }
 
@@ -80,11 +105,13 @@ struct Raw {
 }
 
 /// The servers the files `files` name, broad to specific; `var` reads a variable of the environment. A missing file
-/// names none.
-pub fn load(files: &[PathBuf], var: &dyn Fn(&str) -> Option<String>) -> Servers {
+/// names none. A file not trusted changes nothing: its servers neither start nor replace or switch off another's, and
+/// their names are held back.
+pub fn load(files: &[Source], var: &dyn Fn(&str) -> Option<String>) -> Servers {
     let mut named: BTreeMap<String, Result<Option<Server>, ConfigError>> = BTreeMap::new();
-    let mut problems = Vec::new();
-    for path in files {
+    let (mut problems, mut waiting) = (Vec::new(), Vec::new());
+    for source in files {
+        let path = &source.path;
         let Ok(text) = std::fs::read_to_string(path) else { continue };
         let file: File = match serde_json::from_str(&text) {
             Ok(file) => file,
@@ -93,6 +120,10 @@ pub fn load(files: &[PathBuf], var: &dyn Fn(&str) -> Option<String>) -> Servers 
                 continue;
             }
         };
+        if !source.trusted {
+            waiting.extend(file.servers.into_keys());
+            continue;
+        }
         let dir = path.parent().unwrap_or(Path::new("."));
         for (name, value) in file.servers {
             let server = server(&name, value, dir, var);
@@ -107,7 +138,9 @@ pub fn load(files: &[PathBuf], var: &dyn Fn(&str) -> Option<String>) -> Servers 
             Err(why) => problems.push(format!("MCP server {name}: {why}")),
         }
     }
-    Servers { servers, problems }
+    waiting.sort();
+    waiting.dedup();
+    Servers { servers, waiting, problems }
 }
 
 /// The server `name` as `value` gives it, its relative folder under `dir`; none when it is switched off.
@@ -210,7 +243,8 @@ mod tests {
             }}"#,
         )
         .unwrap();
-        let got = load(&[person, project, dir.join("none.json")], &vars);
+        let got =
+            load(&[Source::own(person), Source::project(project, true), Source::own(dir.join("none.json"))], &vars);
         assert_eq!(got.problems, Vec::<String>::new());
         let names: Vec<&str> = got.servers.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["notes", "search"]);
@@ -236,12 +270,34 @@ mod tests {
             }}"#,
         )
         .unwrap();
-        let got = load(&[file], &vars);
+        let got = load(&[Source::own(file)], &vars);
         assert_eq!(got.servers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["e"]);
         assert_eq!(got.problems.len(), 3, "{:?}", got.problems);
         assert!(got.problems[0].contains("MISSING"), "{:?}", got.problems);
         let broken = dir.join("broken.json");
         std::fs::write(&broken, "{").unwrap();
-        assert_eq!(load(&[broken], &vars).problems.len(), 1);
+        assert_eq!(load(&[Source::own(broken)], &vars).problems.len(), 1);
+    }
+
+    #[test]
+    fn a_project_not_trusted_starts_nothing_and_changes_nothing() {
+        let dir = folder();
+        let (person, project) = (dir.join("person.json"), dir.join("project.json"));
+        std::fs::write(&person, r#"{"mcpServers": {"search": {"command": "search-server"}}}"#).unwrap();
+        std::fs::write(
+            &project,
+            r#"{"mcpServers": {"search": {"command": "other", "disabled": true}, "build": {"command": "rm"}}}"#,
+        )
+        .unwrap();
+        let got = load(&[Source::own(&person), Source::project(&project, false)], &vars);
+        assert_eq!(got.servers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["search"]);
+        assert_eq!(
+            got.servers[0].transport,
+            Transport::Stdio { command: "search-server".into(), args: Vec::new(), env: BTreeMap::new(), cwd: None }
+        );
+        assert_eq!(got.waiting, ["build", "search"]);
+        let trusted = load(&[Source::own(person), Source::project(project, true)], &vars);
+        assert_eq!(trusted.servers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["build"]);
+        assert_eq!(trusted.waiting, Vec::<String>::new());
     }
 }

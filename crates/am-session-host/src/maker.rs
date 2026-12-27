@@ -114,8 +114,10 @@ pub struct Profile {
     /// them, and shown in the prompt.
     pub memory: Option<PathBuf>,
     /// The person's MCP server files (`{"mcpServers": {…}}`), broad to specific: the person's own, then the
-    /// project's; a server named again replaces the earlier one. Their tools join the agent's.
-    pub mcp: Vec<PathBuf>,
+    /// project's; a server named again replaces the earlier one. Their tools join the agent's. A project's file is
+    /// [`am_session_mcp::Source::project`] with whether the person trusts the project: its stdio servers are commands
+    /// run on the person's machine, so none of them starts before that.
+    pub mcp: Vec<am_session_mcp::Source>,
     /// The variables the MCP servers run with, which their files may name as `${VAR}`; a harness passes its own.
     pub mcp_env: Env,
     /// The price of a model call.
