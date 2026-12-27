@@ -92,7 +92,14 @@ pub fn list(files: &[Source], var: &dyn Fn(&str) -> Option<String>) -> Listing {
     let mut unreadable = Vec::new();
     for source in files {
         let path = &source.path;
-        let Ok(text) = std::fs::read_to_string(path) else { continue };
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                unreadable.push(Unreadable { file: path.clone(), error: e.to_string() });
+                continue;
+            }
+        };
         let file: File = match serde_json::from_str(&text) {
             Ok(file) => file,
             Err(e) => {
@@ -133,7 +140,11 @@ pub fn list(files: &[Source], var: &dyn Fn(&str) -> Option<String>) -> Listing {
 
 /// The kind and the target of an entry as written.
 fn described(raw: &Raw) -> (Option<Kind>, Option<String>) {
-    let program = |c: &str| Path::new(c).file_name().map(|n| n.to_string_lossy().into_owned());
+    // a whole command line written as the command: only its first word names the program
+    let program = |c: &str| {
+        let first = c.split_whitespace().next().unwrap_or_default();
+        Path::new(first).file_name().map(|n| n.to_string_lossy().into_owned())
+    };
     match (raw.kind.as_deref(), raw.command.as_deref(), raw.url.as_deref()) {
         (Some("stdio") | None, Some(command), _) => (Some(Kind::Stdio), program(command)),
         (Some("stdio"), None, _) => (Some(Kind::Stdio), None),

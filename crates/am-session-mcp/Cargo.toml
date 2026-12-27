@@ -11,6 +11,7 @@ publish.workspace = true
 am-agent-loop.workspace = true
 am-backend-proto.workspace = true
 http = "1"
+process-wrap = { version = "10.0.1", default-features = false, features = ["process-group", "tokio1"] }
 # the official Rust MCP SDK; pinned exactly, as the session's own MCP server pins it
 rmcp = { version = "=3.11.0", default-features = false, features = [
     "client",
@@ -23,6 +24,9 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { version = "1.54.1", default-features = false, features = ["macros", "process", "rt-multi-thread", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31.4", default-features = false, features = ["process", "signal"] }
 
 [dev-dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }

@@ -11,8 +11,9 @@ fn keys_in_arguments_variables_headers_and_addresses_show_nowhere() {
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let file = dir.join("mcp.json");
     let servers = serde_json::json!({"mcpServers": {
+        "line": {"command": "/x/search --key sk-LINE-8"},
         "local": {"command": "/opt/tools/search", "args": ["--key", "sk-ARG-1"], "env": {"KEY": "${KEY}"}},
-        "remote": {"type": "http", "url": format!("http://me:sk-USER-2@{closed}/mcp?key=sk-QUERY-3"),
+        "remote": {"type": "http", "url": format!("http://me:sk-USER-2@{closed}/sk-P7?key=sk-QUERY-3"),
                    "headers": {"Authorization": "Bearer sk-HEADER-4", "X-Key": "${KEY}"}},
         "broken": {"command": "x", "args": ["${MISSING}"]},
         "wrong": {"command": "x", "args": "sk-SHAPE-5"}
@@ -28,7 +29,8 @@ fn keys_in_arguments_variables_headers_and_addresses_show_nowhere() {
     let checked = check(&sources, &var, &Env::new(), "remote", &file).unwrap();
     assert!(matches!(checked.state, State::Failed { .. }), "{checked:?}");
     let told = format!("{shown} {:?} {:?}", checked.state, checked.target);
-    for secret in ["sk-ARG-1", "sk-USER-2", "sk-QUERY-3", "sk-HEADER-4", "sk-SHAPE-5", "sk-VAR-6"] {
+    for secret in ["sk-ARG-1", "sk-USER-2", "sk-QUERY-3", "sk-HEADER-4", "sk-SHAPE-5", "sk-VAR-6", "sk-P7", "sk-LINE-8"]
+    {
         assert!(!told.contains(secret), "{secret} shows in {told}");
     }
     let local = listing.entries.iter().find(|e| e.name == "local").unwrap();

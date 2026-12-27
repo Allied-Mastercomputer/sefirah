@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::process::Stdio;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use am_agent_loop::{ToolInfo, ToolOutput};
@@ -23,6 +24,26 @@ pub struct Failure {
     pub error: String,
 }
 
+/// `text` with every address (`scheme://…`) in it replaced by "…".
+fn without_addresses(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let start = rest[..at]
+            .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.'))
+            .map_or(0, |i| i + 1);
+        out.push_str(&rest[..start]);
+        out.push('…');
+        let after = &rest[at + 3..];
+        let end = after
+            .find(|c: char| c.is_whitespace() || matches!(c, ')' | '"' | '\'' | '>' | ']' | ','))
+            .unwrap_or(after.len());
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 impl Failure {
     fn new(name: &str, error: &str, servers: &[Server]) -> Failure {
         let mut error = error.to_string();
@@ -42,7 +63,7 @@ impl Failure {
                 error = error.replace(value, "…");
             }
         }
-        Failure { server: name.to_string(), error }
+        Failure { server: name.to_string(), error: without_addresses(&error) }
     }
 }
 
@@ -69,8 +90,8 @@ enum StartError {
     Handshake(String),
     #[error("cannot list its tools: {0}")]
     List(#[from] rmcp::ServiceError),
-    #[error("it did not start within {} seconds", STARTUP_TIMEOUT.as_secs())]
-    Slow,
+    #[error("it did not start within {0} seconds")]
+    Slow(u64),
     #[error("cannot make its HTTP client: {0}")]
     Tls(#[source] reqwest::Error),
 }
@@ -88,7 +109,15 @@ pub struct McpTools {
     runtime: tokio::runtime::Runtime,
     clients: BTreeMap<String, RunningService<RoleClient, ()>>,
     tools: Vec<Remote>,
+    /// The process groups of the local servers started, each led by its server: stopped whole at the end, the
+    /// server's own children too.
+    groups: Groups,
 }
+
+type Groups = Arc<Mutex<Vec<u32>>>;
+
+/// How long a server has to stop on its own once its input is closed, before its process group is killed.
+const STOP_GRACE: Duration = Duration::from_secs(3);
 
 impl std::fmt::Debug for McpTools {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -107,12 +136,21 @@ impl McpTools {
     /// # Errors
     /// The runtime the servers run on cannot be made.
     pub fn start(servers: &[Server], env: &Env) -> std::io::Result<(McpTools, Vec<Failure>)> {
+        McpTools::start_within(servers, env, STARTUP_TIMEOUT)
+    }
+
+    /// [`McpTools::start`], each server given `limit` to start and list its tools.
+    ///
+    /// # Errors
+    /// The runtime the servers run on cannot be made.
+    pub fn start_within(servers: &[Server], env: &Env, limit: Duration) -> std::io::Result<(McpTools, Vec<Failure>)> {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+        let groups = Groups::default();
         let started: Vec<_> = servers
             .iter()
             .map(|s| {
-                let (server, env) = (s.clone(), env.clone());
-                (s.name.clone(), runtime.spawn(async move { connect(&server, &env).await }))
+                let (server, env, groups) = (s.clone(), env.clone(), Arc::clone(&groups));
+                (s.name.clone(), runtime.spawn(async move { connect(&server, &env, &groups, limit).await }))
             })
             .collect();
         let (mut clients, mut tools, mut problems) = (BTreeMap::new(), Vec::new(), Vec::new());
@@ -137,7 +175,7 @@ impl McpTools {
                 Err(e) => problems.push(Failure::new(&name, &e.to_string(), servers)),
             }
         }
-        Ok((McpTools { runtime, clients, tools }, problems))
+        Ok((McpTools { runtime, clients, tools, groups }, problems))
     }
 
     /// The tools of the server `server`, as the server names them.
@@ -210,14 +248,33 @@ impl McpTools {
 }
 
 impl Drop for McpTools {
+    /// Each server's input is closed and it has a moment to stop; then every local server's process group is killed,
+    /// so no server, and no program a server started, outlives its tools.
     fn drop(&mut self) {
         let clients = std::mem::take(&mut self.clients);
         self.runtime.block_on(async move {
-            for (_, client) in clients {
-                let _ = tokio::time::timeout(Duration::from_secs(2), client.cancel()).await;
+            let stopping: Vec<_> = clients
+                .into_values()
+                .map(|client| tokio::spawn(async move { tokio::time::timeout(STOP_GRACE, client.cancel()).await }))
+                .collect();
+            for stop in stopping {
+                let _ = stop.await;
             }
         });
+        for group in std::mem::take(&mut *self.groups.lock().unwrap_or_else(PoisonError::into_inner)) {
+            kill_group(group);
+        }
     }
+}
+
+/// Kill the process group `group`; one that is gone already is no matter.
+fn kill_group(group: u32) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(group) {
+        let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), nix::sys::signal::Signal::SIGKILL);
+    }
+    #[cfg(not(unix))]
+    let _ = group;
 }
 
 /// `mcp__<server>__<tool>`, cut to the limit and made unique among `used`.
@@ -276,6 +333,8 @@ fn http_client(url: &str) -> Result<reqwest::Client, StartError> {
 async fn connect(
     server: &Server,
     base: &Env,
+    groups: &Groups,
+    limit: Duration,
 ) -> Result<(RunningService<RoleClient, ()>, Vec<rmcp::model::Tool>), StartError> {
     let started = async {
         let client = match &server.transport {
@@ -285,7 +344,14 @@ async fn connect(
                 if let Some(cwd) = cwd {
                     cmd.current_dir(cwd);
                 }
-                let (transport, _) = TokioChildProcess::builder(cmd).stderr(Stdio::null()).spawn()?;
+                #[cfg_attr(not(unix), allow(unused_mut))]
+                let mut wrap = process_wrap::tokio::CommandWrap::from(cmd);
+                #[cfg(unix)]
+                wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
+                let (transport, _) = TokioChildProcess::builder(wrap).stderr(Stdio::null()).spawn()?;
+                if let Some(id) = transport.id() {
+                    groups.lock().unwrap_or_else(PoisonError::into_inner).push(id);
+                }
                 ().serve(transport).await.map_err(|e| StartError::Handshake(e.to_string()))?
             }
             Transport::Http { url, headers } => {
@@ -310,5 +376,5 @@ async fn connect(
         let tools = client.list_all_tools().await?;
         Ok((client, tools))
     };
-    tokio::time::timeout(STARTUP_TIMEOUT, started).await.unwrap_or(Err(StartError::Slow))
+    tokio::time::timeout(limit, started).await.unwrap_or(Err(StartError::Slow(limit.as_secs())))
 }
