@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use am_session_proto::{CallId, QuestionId, SessionEvent, SessionState, TurnOutcome};
 use am_session_tools::LocalTools;
 
+use super::context::MemoryEntry;
 use super::digest::hex64;
 use super::files::FilesHook;
 use super::live::{
@@ -425,18 +426,33 @@ impl Sessions {
     ///
     /// # Errors
     /// No such session.
-    pub fn memory(&self, id: &str) -> Result<Vec<String>, SessionError> {
-        Ok(self.profile_of(id)?.memory.map_or_else(Vec::new, |f| crate::context::entries(&f)))
+    pub fn memory(&self, id: &str) -> Result<Option<Vec<MemoryEntry>>, SessionError> {
+        Ok(self.profile_of(id)?.memory.map(|f| crate::context::entries(&f)))
     }
 
-    /// Delete entry `number` (from 1) of the person's memory as session `id`'s workspace keeps it; the entry, or
-    /// `None` when there is no such entry.
+    /// The person's memory as `workspace` keeps it (none: sessions without a workspace), with no session open: its
+    /// entries, oldest first; `None` when the workspace keeps no memory.
+    #[must_use]
+    pub fn workspace_memory(&self, workspace: Option<&Path>) -> Option<Vec<MemoryEntry>> {
+        self.shared.maker.profile(workspace).memory.map(|f| crate::context::entries(&f))
+    }
+
+    /// Delete the entry `entry` (its id) of the person's memory as session `id`'s workspace keeps it; the entry, or
+    /// `None` when there is no such entry or no memory is kept.
     ///
     /// # Errors
     /// No such session, or the memory cannot be written.
-    pub fn forget(&self, id: &str, number: usize) -> Result<Option<String>, SessionError> {
-        let Some(file) = self.profile_of(id)?.memory else { return Ok(None) };
-        crate::context::remove(&file, number).map_err(|e| SessionError::Store(StoreError::io(&file, e)))
+    pub fn forget(&self, id: &str, entry: &str) -> Result<Option<MemoryEntry>, SessionError> {
+        forget_in(self.profile_of(id)?.memory, entry)
+    }
+
+    /// Delete the entry `entry` (its id) of the person's memory as `workspace` keeps it, with no session open; the
+    /// entry, or `None` when there is no such entry or no memory is kept.
+    ///
+    /// # Errors
+    /// The memory cannot be written.
+    pub fn workspace_forget(&self, workspace: Option<&Path>, entry: &str) -> Result<Option<MemoryEntry>, SessionError> {
+        forget_in(self.shared.maker.profile(workspace).memory, entry)
     }
 
     /// The profile of session `id`'s workspace.
@@ -751,6 +767,12 @@ impl Sessions {
 }
 
 /// Whether a session with `profile` may run with `settings`.
+/// Delete entry `entry` of the memory file `file` (none: no memory kept).
+fn forget_in(file: Option<PathBuf>, entry: &str) -> Result<Option<MemoryEntry>, SessionError> {
+    let Some(file) = file else { return Ok(None) };
+    crate::context::remove(&file, entry).map_err(|e| SessionError::Store(StoreError::io(&file, e)))
+}
+
 fn offered(profile: &Profile, settings: &Settings) -> Result<(), SessionError> {
     match &settings.model {
         Some(model) if !profile.models.is_empty() && !profile.models.contains(model) => {

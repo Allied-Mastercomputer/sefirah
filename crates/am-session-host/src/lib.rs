@@ -23,7 +23,7 @@ pub mod store;
 pub mod views;
 
 pub use client::LocalSessions;
-pub use context::{FORGET, INSTRUCTIONS_LIMIT, MEMORY_LIMIT, REMEMBER};
+pub use context::{MemoryEntry, FORGET, INSTRUCTIONS_LIMIT, MEMORY_LIMIT, REMEMBER};
 pub use live::Delivery;
 pub use maker::{
     cache_key, AgentError, AgentMaker, AuthorMessages, Link, NoAgents, Parts, Profile, Program, Texts, Way,

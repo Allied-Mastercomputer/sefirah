@@ -54,7 +54,7 @@ impl SessionTools {
             return ToolOutput::failed("There is no memory in this workspace.");
         };
         let (out, changed) = if call.name == REMEMBER {
-            context::remember(&file, &call.input, &self.texts)
+            context::remember(&file, &call.input, (&live.id, live.now()), &self.texts)
         } else {
             context::forget(&file, &call.input, &self.texts)
         };

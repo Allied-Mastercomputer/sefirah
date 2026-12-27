@@ -968,9 +968,32 @@ fn what_the_agent_remembers_holds_in_the_next_session_and_the_person_can_delete_
     s.prompt(&second, "r2", "开始", Delivery::Steer, Vec::new()).unwrap();
     feed_until(&feed, idle);
     let system: String = m.requests()[2].system.iter().map(|s| s.text.as_str()).collect();
-    assert!(system.contains("1. The author likes short chapters."), "{system}");
+    let kept = s.memory(&second).unwrap().unwrap();
+    let [entry] = &kept[..] else { unreachable!("{kept:?}") };
+    assert_eq!(
+        (entry.text.as_str(), entry.session.as_deref()),
+        ("The author likes short chapters.", Some(first.as_str()))
+    );
+    assert!(entry.at.is_some());
+    assert!(system.contains(&format!("[{}] The author likes short chapters.", entry.id)), "{system}");
     assert!(system.contains("Chapters are 3,000 characters."), "{system}");
-    assert_eq!(s.memory(&second).unwrap(), ["The author likes short chapters."]);
-    assert_eq!(s.forget(&second, 1).unwrap().as_deref(), Some("The author likes short chapters."));
-    assert_eq!(s.memory(&second).unwrap(), Vec::<String>::new());
+    let place = root.join("书");
+    assert_eq!(s.workspace_memory(Some(&place)), Some(kept.clone()), "listed with no session open");
+    assert_eq!(s.workspace_forget(Some(&place), "000000000000").unwrap(), None, "no such entry");
+    assert_eq!(s.forget(&second, &entry.id).unwrap(), Some(entry.clone()));
+    assert_eq!(s.memory(&second).unwrap(), Some(Vec::new()));
+    assert_eq!(s.forget(&second, &entry.id).unwrap(), None);
+}
+
+#[test]
+fn a_prompt_sent_as_a_turn_ends_is_answered() {
+    let (s, id, _root, _m) = session(Some((0..200).map(|_| Scripted::say("好")).collect()));
+    let (_, feed) = s.follow(&id, None).unwrap();
+    for n in 0..100 {
+        s.prompt(&id, &format!("a{n}"), "一", Delivery::Steer, Vec::new()).unwrap();
+        feed_until(&feed, turn_end);
+        s.prompt(&id, &format!("b{n}"), "二", Delivery::Steer, Vec::new()).unwrap();
+        feed_until(&feed, turn_end);
+        feed_until(&feed, idle);
+    }
 }

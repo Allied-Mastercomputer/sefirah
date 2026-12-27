@@ -202,7 +202,8 @@ impl Live {
         }
     }
 
-    fn now(&self) -> String {
+    /// Now (RFC 3339).
+    pub(crate) fn now(&self) -> String {
         rfc3339(self.clock.now_secs())
     }
 
@@ -532,8 +533,9 @@ impl Live {
     /// first queued prompt; `None` leaves the session idle.
     pub(crate) fn after_turn(&self) -> Option<Work> {
         let inbox = lock(&self.ctl).inbox.clone();
-        let left = inbox.map_or_else(Vec::new, |i| i.take());
+        // taken under the lock prompt() pushes under, so a prompt sent as the turn ends is either here or starts a turn
         let mut t = lock(&self.told);
+        let left = inbox.map_or_else(Vec::new, |i| i.take());
         if !left.is_empty() && t.unsaved.is_none() {
             return Some(Work::Prompt(left.join("\n\n")));
         }
