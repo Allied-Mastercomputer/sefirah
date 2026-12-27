@@ -51,8 +51,10 @@ impl AgentMaker for Maker {
         })
     }
 
-    fn profile(&self, _: Option<&Path>) -> Profile {
-        Profile { models: vec!["fake".into()], ..Profile::default() }
+    /// A workspace keeps a memory; the sessions without one keep none.
+    fn profile(&self, workspace: Option<&Path>) -> Profile {
+        let memory = workspace.map(|w| w.join("memory.md"));
+        Profile { models: vec!["fake".into()], memory, ..Profile::default() }
     }
 }
 
@@ -88,6 +90,9 @@ impl Workspaces for Folders {
     }
 }
 
+/// A memory of three entries: two from before the time and the session were kept, and one with both.
+const NOTED: &str = "- short answers\n- metric units\n- no emoji <!-- at=2026-12-27T08:00:00+07:00 session=s1 -->\n";
+
 fn router(script: Vec<Scripted>) -> Router {
     static N: AtomicU32 = AtomicU32::new(0);
     let root = std::env::temp_dir().join(format!(
@@ -98,6 +103,8 @@ fn router(script: Vec<Scripted>) -> Router {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("ws")).unwrap();
     std::fs::write(root.join("ws/plan.md"), "the plan").unwrap();
+    std::fs::create_dir_all(root.join("noted")).unwrap();
+    std::fs::write(root.join("noted/memory.md"), NOTED).unwrap();
     let ports = Ports {
         clock: Arc::new(SystemClock),
         diff: Arc::new(WholeFiles),
@@ -192,6 +199,37 @@ fn settings_choices_commands_and_usage() {
     assert!(commands.as_array().unwrap().iter().any(|c| c["name"] == "retry"));
     let usage = call(&r, "harness/session/usage", json!({ "session": id }));
     assert_eq!(usage["turns"], json!([]));
+}
+
+#[test]
+fn the_memory_of_a_workspace_is_listed_and_forgotten_by_entry() {
+    let r = router(Vec::new());
+    let list = || call(&r, "harness/session/memory", json!({ "workspace": "noted" }))["entries"].clone();
+    let texts = || list().as_array().unwrap().iter().map(|e| e["text"].clone()).collect::<Vec<_>>();
+    let before = list();
+    assert_eq!(texts(), ["short answers", "metric units", "no emoji"]);
+    assert_eq!((&before[0]["at"], &before[0]["session"]), (&Value::Null, &Value::Null));
+    assert_eq!((&before[2]["at"], &before[2]["session"]), (&json!("2026-12-27T08:00:00+07:00"), &json!("s1")));
+
+    // the ids of one listing hold while entries go: the second removes its own entry, not the one now in its place
+    let forget = |request: &str, workspace: &str, entry: &Value| {
+        r.call("harness/session/forget", json!({ "request_id": request, "workspace": workspace, "entry": entry }))
+    };
+    assert_eq!(forget("m1", "noted", &before[0]["id"]).unwrap(), json!({ "request_id": "m1" }));
+    forget("m2", "noted", &before[1]["id"]).unwrap();
+    assert_eq!(texts(), ["no emoji"]);
+    assert_eq!(list()[0], before[2]);
+    assert_eq!(forget("m3", "noted", &before[0]["id"]).unwrap_err().code.as_str(), "memory/not-found");
+    assert_eq!(forget("m4", "nowhere", &before[2]["id"]).unwrap_err().code, ErrorCode::REQUEST_INVALID);
+
+    let empty = call(&r, "harness/session/memory", json!({ "workspace": "ws" }));
+    assert_eq!(empty, json!({ "kept": true, "entries": [] }));
+    let none = call(&r, "harness/session/memory", json!({}));
+    assert_eq!(none, json!({ "kept": false, "entries": [] }));
+    let gone = r.call("harness/session/forget", json!({ "request_id": "m5", "entry": before[2]["id"] })).unwrap_err();
+    assert_eq!(gone.code.as_str(), "memory/not-found");
+    let bad = r.call("harness/session/memory", json!({ "workspace": "nowhere" })).unwrap_err();
+    assert_eq!(bad.code, ErrorCode::REQUEST_INVALID);
 }
 
 #[test]

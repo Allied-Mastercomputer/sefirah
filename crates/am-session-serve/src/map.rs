@@ -3,15 +3,15 @@
 use crate::Workspaces;
 use am_remote::{ErrorCode, Seq, Timestamp, WireError};
 use am_session_api::{
-    Attachment, ContextMeter, Delivery, Effort, Mode, ModelChoice, QueueId, QueuedPrompt, SessionChoices, SessionEntry,
-    SessionErrorCode, SessionFollowItem, SessionOrigin, SessionRow, SessionSettings, SessionUsage, SlashCommand,
-    Stamped, TurnUsage, UsageTotals, Waiting, WorkRef, WorkspaceId,
+    Attachment, ContextMeter, Delivery, Effort, MemoryEntry, MemoryId, Mode, ModelChoice, QueueId, QueuedPrompt,
+    SessionChoices, SessionEntry, SessionErrorCode, SessionFollowItem, SessionMemory, SessionOrigin, SessionRow,
+    SessionSettings, SessionUsage, SlashCommand, Stamped, TurnUsage, UsageTotals, Waiting, WorkRef, WorkspaceId,
 };
 use am_session_host::views::{
     Choices, Command, Effort as HostEffort, Entry, Feed, Mode as HostMode, Queued, SessionView, Settings, Snapshot,
     Totals, UsageView, Waiting as HostWaiting,
 };
-use am_session_host::{Delivery as HostDelivery, SessionError};
+use am_session_host::{Delivery as HostDelivery, MemoryEntry as HostMemory, SessionError};
 use am_session_proto::SessionId;
 
 /// A session host error as the wire's: `session/not-found`, `session/busy` (also for a session another process
@@ -158,6 +158,18 @@ pub(crate) fn choices(c: Choices, workspaces: &dyn Workspaces) -> SessionChoices
 #[allow(clippy::needless_pass_by_value, reason = "it maps the host's command list item by item")]
 pub(crate) fn command(c: Command) -> SlashCommand {
     SlashCommand { name: c.name, summary: c.about, args: None }
+}
+
+/// What the agent remembers; none for a host that keeps no memory there.
+pub(crate) fn memory(entries: Option<Vec<HostMemory>>) -> SessionMemory {
+    let kept = entries.is_some();
+    let entries = entries.unwrap_or_default().into_iter().map(|e| MemoryEntry {
+        id: MemoryId(e.id),
+        text: e.text,
+        at: e.at.map(Timestamp),
+        session: e.session.map(SessionId),
+    });
+    SessionMemory { kept, entries: entries.collect() }
 }
 
 pub(crate) fn usage(u: UsageView) -> SessionUsage {

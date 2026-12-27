@@ -11,14 +11,14 @@ use am_remote::host::{Feed, Router, Uplinks};
 use am_remote::{Accepted, Cursor, ErrorCode, NoUplink, Page, PageRequest, RequestId, WireError};
 use am_session_api::{
     Answer, ApprovalScope, Approve, Archive, Attachment, Cancel, Choices, Commands, Compact, Configure, Delete, Follow,
-    Fork, History, List, Mark, Open, Pin, Prompt, QueueEdit, QueueMove, QueueRemove, QueueSend, Rename, Retry, Revert,
-    SessionAnswerParams, SessionApproveParams, SessionArchiveParams, SessionCancelParams, SessionChoices,
-    SessionChoicesParams, SessionCommandsParams, SessionCompactParams, SessionConfigureParams, SessionDeleteParams,
-    SessionEntry, SessionErrorCode, SessionFollowItem, SessionFollowParams, SessionForkParams, SessionHistoryParams,
-    SessionListParams, SessionMarkParams, SessionOpenParams, SessionPinParams, SessionPromptParams,
-    SessionQueueEditParams, SessionQueueMoveParams, SessionQueueRemoveParams, SessionQueueSendParams,
-    SessionRenameParams, SessionRetryParams, SessionRevertParams, SessionRow, SessionSettings, SessionUsage,
-    SessionUsageParams, SlashCommand, Usage,
+    Forget, Fork, History, List, Mark, Memory, Open, Pin, Prompt, QueueEdit, QueueMove, QueueRemove, QueueSend, Rename,
+    Retry, Revert, SessionAnswerParams, SessionApproveParams, SessionArchiveParams, SessionCancelParams,
+    SessionChoices, SessionChoicesParams, SessionCommandsParams, SessionCompactParams, SessionConfigureParams,
+    SessionDeleteParams, SessionEntry, SessionErrorCode, SessionFollowItem, SessionFollowParams, SessionForgetParams,
+    SessionForkParams, SessionHistoryParams, SessionListParams, SessionMarkParams, SessionMemory, SessionMemoryParams,
+    SessionOpenParams, SessionPinParams, SessionPromptParams, SessionQueueEditParams, SessionQueueMoveParams,
+    SessionQueueRemoveParams, SessionQueueSendParams, SessionRenameParams, SessionRetryParams, SessionRevertParams,
+    SessionRow, SessionSettings, SessionUsage, SessionUsageParams, SlashCommand, Usage,
 };
 use am_session_host::SessionError;
 use std::sync::Arc;
@@ -63,6 +63,8 @@ pub(crate) fn register(router: Router, served: &Arc<Served>) -> Router {
         .on::<Choices>(with(served, choices))
         .on::<Commands>(with(served, commands))
         .on::<Usage>(with(served, usage))
+        .on::<Memory>(with(served, memory))
+        .on::<Forget>(with(served, forget))
         .feed::<Follow>(move |params, uplink| follow(&follower, params, &uplink))
 }
 
@@ -199,6 +201,19 @@ fn commands(s: &Served, p: SessionCommandsParams) -> Result<Vec<SlashCommand>, W
 
 fn usage(s: &Served, p: SessionUsageParams) -> Result<SessionUsage, WireError> {
     s.sessions.usage(&p.session.0).map(map::usage).map_err(map::error)
+}
+
+fn memory(s: &Served, p: SessionMemoryParams) -> Result<SessionMemory, WireError> {
+    let path = p.workspace.as_ref().map(|id| s.workspaces.path(id)).transpose()?;
+    Ok(map::memory(s.sessions.workspace_memory(path.as_deref())))
+}
+
+fn forget(s: &Served, p: SessionForgetParams) -> Result<Accepted, WireError> {
+    let path = p.workspace.as_ref().map(|id| s.workspaces.path(id)).transpose()?;
+    match s.sessions.workspace_forget(path.as_deref(), &p.entry.0).map_err(map::error)? {
+        Some(_) => Ok(Accepted { request_id: p.request_id }),
+        None => Err(SessionErrorCode::MemoryNotFound.error("the memory holds no such entry")),
+    }
 }
 
 /// The session's snapshot, then each of its events and queue changes, until the client closes the stream.
