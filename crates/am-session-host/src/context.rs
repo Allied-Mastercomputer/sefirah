@@ -92,15 +92,38 @@ pub(crate) fn entries(file: &Path) -> Vec<String> {
         .collect()
 }
 
-fn write_entries(file: &Path, entries: &[String]) -> std::io::Result<()> {
+/// `file` with `.ext` added to its name.
+fn sibling(file: &Path, ext: &str) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(".");
+    name.push(ext);
+    PathBuf::from(name)
+}
+
+/// Change the entries of the memory file `file` under its lock, so two sessions never lose each other's change:
+/// `change` gets them and says whether it changed them. A changed list is written whole to a new file that then takes
+/// the old one's place, so a stop midway never leaves a cut file.
+fn update<T>(file: &Path, change: impl FnOnce(&mut Vec<String>) -> (bool, T)) -> std::io::Result<T> {
+    use std::io::Write as _;
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut out = String::new();
-    for e in entries {
-        let _ = writeln!(out, "- {e}");
+    let lock = std::fs::File::create(sibling(file, "lock"))?;
+    lock.lock()?;
+    let mut all = entries(file);
+    let (changed, value) = change(&mut all);
+    if changed {
+        let mut out = String::new();
+        for e in &all {
+            let _ = writeln!(out, "- {e}");
+        }
+        let fresh = sibling(file, "new");
+        let mut written = std::fs::File::create(&fresh)?;
+        written.write_all(out.as_bytes())?;
+        written.sync_all()?;
+        std::fs::rename(&fresh, file)?;
     }
-    std::fs::write(file, out)
+    Ok(value)
 }
 
 /// The memory section: the newest entries of `file` within `limit` bytes, numbered; none when it is empty.
@@ -136,41 +159,38 @@ pub(crate) fn remember(file: &Path, input: &Value, texts: &Texts) -> (ToolOutput
         return (ToolOutput::failed(text(texts, "remember_empty", "There is nothing to remember.")), None);
     }
     let entry: String = entry.chars().take(ENTRY).collect();
-    let mut all = entries(file);
-    if !all.contains(&entry) {
-        all.push(entry.clone());
-        if let Err(e) = write_entries(file, &all) {
-            return (
-                ToolOutput::failed(format!(
-                    "{}: {e}",
-                    text(texts, "memory_unwritten", "The memory could not be written")
-                )),
-                None,
-            );
+    let added = update(file, |all| {
+        let new = !all.contains(&entry);
+        if new {
+            all.push(entry.clone());
         }
+        (new, ())
+    });
+    if let Err(e) = added {
+        let unwritten = text(texts, "memory_unwritten", "The memory could not be written");
+        return (ToolOutput::failed(format!("{unwritten}: {e}")), None);
     }
     (ToolOutput::ok(text(texts, "remembered", "Remembered; it holds from the next session.")), Some(entry))
 }
 
 /// Run `forget` (`number` from the memory list, or the entry's `text`): remove it; the removed entry, too.
 pub(crate) fn forget(file: &Path, input: &Value, texts: &Texts) -> (ToolOutput, Option<String>) {
-    let mut all = entries(file);
-    let at = match (input.get("number").and_then(Value::as_u64), input.get("text").and_then(Value::as_str)) {
-        (Some(n), _) => usize::try_from(n).ok().and_then(|n| n.checked_sub(1)).filter(|i| *i < all.len()),
-        (None, Some(t)) => all.iter().position(|e| e == t.trim()),
-        (None, None) => None,
-    };
-    let Some(at) = at else {
-        return (ToolOutput::failed(text(texts, "forget_missing", "No memory entry matches.")), None);
-    };
-    let gone = all.remove(at);
-    if let Err(e) = write_entries(file, &all) {
-        return (
-            ToolOutput::failed(format!("{}: {e}", text(texts, "memory_unwritten", "The memory could not be written"))),
-            None,
-        );
+    let removed = update(file, |all| {
+        let at = match (input.get("number").and_then(Value::as_u64), input.get("text").and_then(Value::as_str)) {
+            (Some(n), _) => usize::try_from(n).ok().and_then(|n| n.checked_sub(1)).filter(|i| *i < all.len()),
+            (None, Some(t)) => all.iter().position(|e| e == t.trim()),
+            (None, None) => None,
+        };
+        at.map_or((false, None), |at| (true, Some(all.remove(at))))
+    });
+    match removed {
+        Ok(Some(gone)) => (ToolOutput::ok(text(texts, "forgotten", "Forgotten.")), Some(gone)),
+        Ok(None) => (ToolOutput::failed(text(texts, "forget_missing", "No memory entry matches.")), None),
+        Err(e) => {
+            let unwritten = text(texts, "memory_unwritten", "The memory could not be written");
+            (ToolOutput::failed(format!("{unwritten}: {e}")), None)
+        }
     }
-    (ToolOutput::ok(text(texts, "forgotten", "Forgotten.")), Some(gone))
 }
 
 /// Remove entry `number` (from 1) of the memory file `file`, at the person's word; the removed entry.
@@ -178,11 +198,10 @@ pub(crate) fn forget(file: &Path, input: &Value, texts: &Texts) -> (ToolOutput, 
 /// # Errors
 /// The file cannot be written.
 pub(crate) fn remove(file: &Path, number: usize) -> std::io::Result<Option<String>> {
-    let mut all = entries(file);
-    let Some(at) = number.checked_sub(1).filter(|i| *i < all.len()) else { return Ok(None) };
-    let gone = all.remove(at);
-    write_entries(file, &all)?;
-    Ok(Some(gone))
+    update(file, |all| match number.checked_sub(1).filter(|i| *i < all.len()) {
+        Some(at) => (true, Some(all.remove(at))),
+        None => (false, None),
+    })
 }
 
 #[cfg(test)]
@@ -227,5 +246,21 @@ mod tests {
         assert_eq!(gone.as_deref(), Some("likes short chapters"));
         assert_eq!(remove(&file, 1).unwrap().as_deref(), Some("writes at night"));
         assert_eq!(entries(&file), Vec::<String>::new());
+    }
+
+    #[test]
+    fn sessions_writing_at_once_lose_no_entry() {
+        let file = crate::store::tests::tempdir().join("memory.md");
+        let writers: Vec<_> = (0..8)
+            .map(|n| {
+                let file = file.clone();
+                std::thread::spawn(move || remember(&file, &json!({"text": format!("entry {n}")}), &texts()))
+            })
+            .collect();
+        for w in writers {
+            assert!(!w.join().unwrap().0.error);
+        }
+        assert_eq!(entries(&file).len(), 8);
+        assert!(!sibling(&file, "new").exists(), "no half-written file is left");
     }
 }
