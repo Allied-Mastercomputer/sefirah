@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use am_agent_loop::{ToolInfo, ToolOutput};
@@ -15,6 +15,7 @@ use rmcp::{RoleClient, ServiceExt as _};
 use serde_json::Value;
 
 use crate::config::{Server, Transport};
+use crate::group::Groups;
 use crate::list::ServerTool;
 
 /// A server that did not start, and why: the text holds none of the values its entry was given.
@@ -109,12 +110,10 @@ pub struct McpTools {
     runtime: tokio::runtime::Runtime,
     clients: BTreeMap<String, RunningService<RoleClient, ()>>,
     tools: Vec<Remote>,
-    /// The process groups of the local servers started, each led by its server: stopped whole at the end, the
-    /// server's own children too.
+    /// The process groups of the local servers not yet reaped, each led by its server: stopped whole at the end, the
+    /// server's own children too. A server that ends before is reaped only once its group is killed and left out.
     groups: Groups,
 }
-
-type Groups = Arc<Mutex<Vec<u32>>>;
 
 /// How long a server has to stop on its own once its input is closed, before its process group is killed.
 const STOP_GRACE: Duration = Duration::from_secs(3);
@@ -261,20 +260,8 @@ impl Drop for McpTools {
                 let _ = stop.await;
             }
         });
-        for group in std::mem::take(&mut *self.groups.lock().unwrap_or_else(PoisonError::into_inner)) {
-            kill_group(group);
-        }
+        crate::group::kill_all(&self.groups);
     }
-}
-
-/// Kill the process group `group`; one that is gone already is no matter.
-fn kill_group(group: u32) {
-    #[cfg(unix)]
-    if let Ok(pid) = i32::try_from(group) {
-        let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), nix::sys::signal::Signal::SIGKILL);
-    }
-    #[cfg(not(unix))]
-    let _ = group;
 }
 
 /// `mcp__<server>__<tool>`, cut to the limit and made unique among `used`.
@@ -347,11 +334,13 @@ async fn connect(
                 #[cfg_attr(not(unix), allow(unused_mut))]
                 let mut wrap = process_wrap::tokio::CommandWrap::from(cmd);
                 #[cfg(unix)]
-                wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
-                let (transport, _) = TokioChildProcess::builder(wrap).stderr(Stdio::null()).spawn()?;
-                if let Some(id) = transport.id() {
-                    groups.lock().unwrap_or_else(PoisonError::into_inner).push(id);
+                {
+                    wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
+                    wrap.wrap(crate::group::Watched(Arc::clone(groups)));
                 }
+                #[cfg(not(unix))]
+                let _ = groups;
+                let (transport, _) = TokioChildProcess::builder(wrap).stderr(Stdio::null()).spawn()?;
                 ().serve(transport).await.map_err(|e| StartError::Handshake(e.to_string()))?
             }
             Transport::Http { url, headers } => {

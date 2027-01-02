@@ -8,6 +8,7 @@
 //! Each tool of a server is offered as `mcp__<server>__<tool>`; the host asks the person before a call of one.
 
 mod config;
+mod group;
 mod hub;
 mod list;
 
